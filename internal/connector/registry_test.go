@@ -10,6 +10,7 @@ import (
 
 	"github.com/galendai/homepi-mon/internal/config"
 	"github.com/galendai/homepi-mon/internal/connector"
+	_ "github.com/galendai/homepi-mon/internal/connector/antigravityusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/codexusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/deepseek"
 	_ "github.com/galendai/homepi-mon/internal/connector/grokusage"
@@ -23,9 +24,9 @@ import (
 	"github.com/galendai/homepi-mon/internal/secretstore"
 )
 
-func TestKnownTypesIncludesMockAndOpenMeteo(t *testing.T) {
+func TestKnownTypesIncludesRegisteredProviders(t *testing.T) {
 	got := connector.KnownTypes()
-	for _, want := range []string{"mock", "openmeteo"} {
+	for _, want := range []string{"mock", "openmeteo", "antigravity_usage"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("KnownTypes = %v, missing %q", got, want)
 		}

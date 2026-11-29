@@ -51,6 +51,45 @@ func TestLoadValidConfig(t *testing.T) {
 	}
 }
 
+func TestAntigravityScheduleAndLocalFields(t *testing.T) {
+	c := Config{SourceNode: SourceNodeConfig{ID: "node"}, Providers: []ProviderConfig{{
+		ID: "agy-main", Type: "antigravity_usage", AccountLabel: "main",
+	}}}
+	c.ApplyDefaults()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	defaults := c.Providers[0]
+	if defaults.Interval != "5m" || defaults.StaleAfter != "20m" || defaults.Region != "global" {
+		t.Fatalf("defaults = %+v", defaults)
+	}
+	for name, change := range map[string]func(*ProviderConfig){
+		"interval":                func(p *ProviderConfig) { p.Interval = "4m59s" },
+		"stale_after":             func(p *ProviderConfig) { p.StaleAfter = "14m59s" },
+		"interval exceeds budget": func(p *ProviderConfig) { p.Interval = "21m" },
+		"secret_ref":              func(p *ProviderConfig) { p.SecretRef = "keyring:provider-key:agy-main" },
+		"auth_file":               func(p *ProviderConfig) { p.AuthFile = "~/auth.json" },
+		"region":                  func(p *ProviderConfig) { p.Region = "cn" },
+		"custom":                  func(p *ProviderConfig) { p.Region, p.BaseURL = "custom", "https://example.org" },
+		"base_url":                func(p *ProviderConfig) { p.BaseURL = "https://example.org" },
+		"options":                 func(p *ProviderConfig) { p.Options = map[string]string{"other": "x"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := defaults
+			change(&p)
+			c.Providers[0] = p
+			if err := c.Validate(); err == nil {
+				t.Errorf("accepted invalid %s", name)
+			}
+		})
+	}
+	defaults.StaleAfter = "15m"
+	c.Providers[0] = defaults
+	if err := c.Validate(); err != nil {
+		t.Fatalf("minimum schedule rejected: %v", err)
+	}
+}
+
 func TestValidateRejectsSchemaVersion(t *testing.T) {
 	c := &Config{SchemaVersion: 2, SourceNode: SourceNodeConfig{ID: "x"}}
 	if err := c.Validate(); err == nil {

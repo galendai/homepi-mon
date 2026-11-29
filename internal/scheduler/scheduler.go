@@ -213,6 +213,7 @@ func (s *Scheduler) Refresh(ctx context.Context, connectorIDs []string) error {
 		return errors.New("no enabled connectors to refresh")
 	}
 
+	ctx = connector.WithForceRefresh(ctx)
 	var wg sync.WaitGroup
 	for _, index := range indices {
 		index := index

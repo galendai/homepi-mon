@@ -165,14 +165,18 @@ func (c *Config) ApplyDefaults() {
 		c.Devices = []DeviceConfig{}
 	}
 	for i := range c.Providers {
+		interval, staleAfter := "60s", "5m"
+		if c.Providers[i].Type == "antigravity_usage" {
+			interval, staleAfter = "5m", "20m"
+		}
 		if c.Providers[i].Region == "" {
 			c.Providers[i].Region = "global"
 		}
 		if c.Providers[i].Interval == "" {
-			c.Providers[i].Interval = "60s"
+			c.Providers[i].Interval = interval
 		}
 		if c.Providers[i].StaleAfter == "" {
-			c.Providers[i].StaleAfter = "5m"
+			c.Providers[i].StaleAfter = staleAfter
 		}
 		if c.Providers[i].Enabled == nil {
 			trueVal := true

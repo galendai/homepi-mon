@@ -17,6 +17,7 @@ import (
 	// Pull every connector so their init() registers the
 	// connector.Factory and the providermeta.TypeMeta that this
 	// package's tests depend on.
+	_ "github.com/galendai/homepi-mon/internal/connector/antigravityusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/codexusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/deepseek"
 	_ "github.com/galendai/homepi-mon/internal/connector/grafana"

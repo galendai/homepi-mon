@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/galendai/homepi-mon/internal/config"
@@ -133,5 +136,106 @@ func TestProviderAddUsesDefaultSecretRefWithoutNewSecret(t *testing.T) {
 	}
 	if got := cfg.Providers[0].SecretRef; got != "keyring:provider-key:deepseek-main" {
 		t.Fatalf("default secret_ref = %q", got)
+	}
+}
+
+func TestProviderAddAntigravity(t *testing.T) {
+	for _, tc := range []struct {
+		name, interval, stale string
+		flags                 []string
+	}{
+		{"defaults", "5m", "20m", nil},
+		{"explicit schedule", "7m", "19m", []string{"-interval", "7m", "-stale-after", "19m"}},
+		{"explicit generic interval", "", "", []string{"-interval", "60s"}},
+		{"explicit generic stale", "", "", []string{"-stale-after", "5m"}},
+		{"auth file", "", "", []string{"-auth-file", "~/auth.json"}},
+		{"secret reference", "", "", []string{"-secret-ref", "keyring:provider-key:agy-main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := validCommandConfig().Save(path); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-config", path, "-id", "agy-main", "-type", "antigravity_usage", "-account-label", "main"}
+			err := providerAdd(append(args, tc.flags...))
+			if tc.interval == "" {
+				if err == nil {
+					t.Fatalf("accepted flags %v", tc.flags)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := cfg.Providers[0]
+			if p.Interval != tc.interval || p.StaleAfter != tc.stale || p.SecretRef != "" || p.AuthFile != "" {
+				t.Fatalf("saved provider = %+v", p)
+			}
+		})
+	}
+}
+
+func TestAntigravityStatusLineCommandFeedsProviderTest(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("Antigravity status line collection requires macOS or Linux")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOMEPI_NODE_DATA_DIR", dir)
+	t.Setenv("HOMEPI_SECRET_DIR", filepath.Join(dir, "secrets"))
+	path := filepath.Join(dir, "config.json")
+	if err := validCommandConfig().Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"provider", "add", "-config", path, "-id", "agy-main", "-type", "antigravity_usage", "-account-label", "main"}); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"provider", "test", "-config", path, "-id", "agy-main"}
+	if err := run(args); err == nil {
+		t.Fatal("provider test passed before the first CLI event")
+	}
+	input := `{"quota":{"3p-weekly":{"remaining_fraction":0.42,"reset_time":"2027-01-01T00:00:00Z"}}}`
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := w.WriteString(input); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = stdin }()
+	if err := run([]string{"antigravity-statusline"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(args); err != nil {
+		t.Fatalf("fresh status line was unavailable: %v", err)
+	}
+	cache := filepath.Join(dir, "antigravity", "quota.json")
+	wire, err := os.ReadFile(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(wire, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["observed_at"] = json.RawMessage(`"2000-01-01T00:00:00Z"`)
+	wire, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cache, wire, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(args); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("expired status line test = %v", err)
 	}
 }

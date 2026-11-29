@@ -100,8 +100,8 @@ func providerAdd(args []string) error {
 	account := fs.String("account-label", "", "operator-readable alias")
 	region := fs.String("region", "global", "global|cn|custom")
 	baseURL := fs.String("base-url", "", "required when region=custom")
-	interval := fs.String("interval", "60s", "collection interval")
-	staleAfter := fs.String("stale-after", "5m", "freshness budget")
+	interval := fs.String("interval", "", "collection interval (default 60s, or 5m for Antigravity)")
+	staleAfter := fs.String("stale-after", "", "freshness budget (default 5m, or 20m for Antigravity)")
 	secretRef := fs.String("secret-ref", "", "keyring reference; defaults to keyring:provider-key:<id>")
 	authFile := fs.String("auth-file", "", "local CLI authentication state path (type=codex_usage|grok_usage)")
 	secretStdin := fs.Bool("secret-stdin", false,
@@ -154,7 +154,7 @@ func providerAdd(args []string) error {
 	// Resolve secret input before opening the draft edit so the
 	// secret never has to flow through the CLI argv. The
 	// configtx overlay accepts the raw value at Edit time.
-	needsSecret := *typ != "mock" && *typ != "codex_usage" && *typ != "grok_usage" && *typ != "openmeteo"
+	needsSecret := *typ != "mock" && *typ != "codex_usage" && *typ != "grok_usage" && *typ != "openmeteo" && *typ != "antigravity_usage"
 	if needsSecret {
 		secretValue, err := readProviderSecret(*secretStdin, os.Stdin)
 		if err != nil {

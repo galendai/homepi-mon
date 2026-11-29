@@ -380,18 +380,23 @@ func TestRefreshRejectsUnknownAndCollectsSelectedConnector(t *testing.T) {
 	if selected.calls != 1 || other.calls != 0 {
 		t.Fatalf("calls selected=%d other=%d", selected.calls, other.calls)
 	}
+	if !selected.forced {
+		t.Error("manual refresh did not request a fresh reading")
+	}
 }
 
 type countingConnector struct {
-	id    string
-	calls int
+	id     string
+	calls  int
+	forced bool
 }
 
 func (c *countingConnector) ID() string            { return c.id }
 func (c *countingConnector) Provider() string      { return "mock" }
 func (c *countingConnector) ValidateConfig() error { return nil }
-func (c *countingConnector) Collect(context.Context) ([]protocol.ProviderMetric, error) {
+func (c *countingConnector) Collect(ctx context.Context) ([]protocol.ProviderMetric, error) {
 	c.calls++
+	c.forced = connector.IsForceRefresh(ctx)
 	return []protocol.ProviderMetric{{
 		ID: c.id + ".value", Provider: "mock", DisplayName: c.id,
 		MetricKind: protocol.KindAvailability, Unit: "boolean", Window: protocol.WindowInstant,

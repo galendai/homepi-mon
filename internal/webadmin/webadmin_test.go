@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/galendai/homepi-mon/internal/config"
 	"github.com/galendai/homepi-mon/internal/configtx"
 	"github.com/galendai/homepi-mon/internal/displaydeploy"
 	"github.com/galendai/homepi-mon/internal/protocol"
@@ -24,6 +25,7 @@ import (
 
 	// Pull every connector so init() registers the factory + meta
 	// that the Service relies on.
+	_ "github.com/galendai/homepi-mon/internal/connector/antigravityusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/codexusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/deepseek"
 	_ "github.com/galendai/homepi-mon/internal/connector/grokusage"
@@ -364,6 +366,36 @@ func TestExistingProviderCanBeEditedDisabledAndEnabled(t *testing.T) {
 		if len(draft.Providers) != 1 || draft.Providers[0].Enabled != enabled ||
 			draft.Providers[0].AccountLabel != "edited label" || draft.Providers[0].SecretRef == "" {
 			t.Fatalf("toggled provider enabled=%v: %+v", enabled, draft.Providers)
+		}
+	}
+}
+
+func TestAntigravityDraftDefaultsAndValidation(t *testing.T) {
+	srv, url := newTestServer(t)
+	base := strings.TrimSuffix(url, "/")
+	edit := map[string]any{"id": "agy-main", "new_type": "antigravity_usage", "account_label": "main"}
+	resp, body := doJSON(t, http.MethodPut, base+"/api/draft", srv.CSRFToken(), base, edit)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save draft: status=%d body=%s", resp.StatusCode, body)
+	}
+	var draft struct {
+		Providers []config.ProviderConfig `json:"providers"`
+	}
+	if err := json.Unmarshal(body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if len(draft.Providers) != 1 || draft.Providers[0].Interval != "5m" || draft.Providers[0].StaleAfter != "20m" {
+		t.Fatalf("draft defaults = %+v", draft.Providers)
+	}
+	for field, value := range map[string]string{
+		"interval": "60s", "stale_after": "5m", "auth_file": "~/auth.json",
+		"secret_ref": "keyring:provider-key:agy-main", "region": "custom",
+	} {
+		edit[field] = value
+		resp, _ := doJSON(t, http.MethodPut, base+"/api/draft", srv.CSRFToken(), base, edit)
+		delete(edit, field)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("invalid %s returned HTTP %d", field, resp.StatusCode)
 		}
 	}
 }

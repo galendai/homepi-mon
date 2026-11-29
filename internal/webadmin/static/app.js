@@ -32,6 +32,7 @@ import { RotationEditor } from "./rotation-editor.js";
     { type: "mock", label: "Mock Fixture", secret: false, auth: false, mock: true, regions: ["global"] },
     { type: "codex_usage", label: "Codex (wham/usage)", secret: false, auth: true, regions: ["global"] },
     { type: "grok_usage", label: "Grok Usage", secret: false, auth: true, authLabel: "Grok CLI auth.json", regions: ["global", "custom"] },
+    { type: "antigravity_usage", label: "Antigravity Usage", secret: false, auth: false, noCustom: true, regions: ["global"], defaultInterval: "5m", defaultStaleAfter: "20m" },
     { type: "deepseek_api", label: "DeepSeek API", secret: true, auth: false, regions: ["global", "cn"] },
     { type: "kimi_api", label: "Kimi (Moonshot) API", secret: true, auth: false, regions: ["global", "cn"] },
     { type: "kimi_coding", label: "Kimi Coding Plan", secret: true, auth: false, regions: ["cn", "global"] },
@@ -608,14 +609,14 @@ import { RotationEditor } from "./rotation-editor.js";
       new_type: typeSelect.value,
       account_label: data.get("account_label"),
       region: data.get("region"),
-      base_url: data.get("base_url") || undefined,
+      base_url: data.get("region") === "custom" ? data.get("base_url") : "",
       interval: data.get("interval"),
       stale_after: data.get("stale_after"),
       enabled: data.get("enabled") === "on",
-      auth_file: data.get("auth_file") || undefined,
-      mock_fixture: data.get("mock_fixture") || undefined,
+      auth_file: info.auth ? data.get("auth_file") || undefined : undefined,
+      mock_fixture: info.mock ? data.get("mock_fixture") || undefined : undefined,
       options: options,
-      candidate_secret: data.get("candidate_secret") || undefined
+      candidate_secret: info.secret ? data.get("candidate_secret") || undefined : undefined
     };
     setBusy(saveButton, true);
     showProviderFeedback("Validating and saving the draft…", "info");
@@ -925,6 +926,11 @@ import { RotationEditor } from "./rotation-editor.js";
 
   function updateTypeVisibility() {
     var info = TYPE_INFO.find(function (item) { return item.type === typeSelect.value; }) || {};
+    if (!editingProviderID) {
+      // Updating the HTML defaults preserves any value the operator has typed.
+      providerForm.elements.interval.defaultValue = info.defaultInterval || "60s";
+      providerForm.elements.stale_after.defaultValue = info.defaultStaleAfter || "5m";
+    }
     document.getElementById("secret-row").hidden = !info.secret;
     document.getElementById("auth-file-row").hidden = !info.auth;
     document.querySelector("#auth-file-row span").textContent = info.authLabel || "Codex auth file";
