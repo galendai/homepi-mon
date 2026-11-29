@@ -23,4 +23,21 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Build LVGL for the Linux runner
+        run: |
+          # Match the pinned LVGL and framebuffer configuration in scripts/build-display-gui.sh.
+          lvgl_src="$RUNNER_TEMP/lvgl"
+          lvgl_build="$RUNNER_TEMP/lvgl-build"
+          git init -q "$lvgl_src"
+          git -C "$lvgl_src" fetch -q --depth=1 https://github.com/lvgl/lvgl.git 80ca777e37a2b176770726a02e07a6fb79ef0b39
+          git -C "$lvgl_src" checkout -q --detach FETCH_HEAD
+          cmake -S "$lvgl_src" -B "$lvgl_build" -DCMAKE_BUILD_TYPE=Release \
+            -DLV_BUILD_CONF_PATH="$GITHUB_WORKSPACE/internal/guirender/lv_conf.h" \
+            -DCONFIG_LV_BUILD_DEMOS=OFF -DCONFIG_LV_BUILD_EXAMPLES=OFF \
+            -DCONFIG_LV_USE_THORVG=OFF -DCONFIG_LV_USE_THORVG_INTERNAL=OFF \
+            -DLV_BUILD_INSTALL=OFF -DLV_USE_FIND_PACKAGE=OFF -DLV_USE_PKG_CONFIG=OFF \
+            -DLV_FETCH_DEPENDENCIES=OFF -DBUILD_SHARED_LIBS=OFF
+          cmake --build "$lvgl_build" --parallel "$(nproc)"
+          echo "CGO_CFLAGS=-I$lvgl_src/include -O2" >> "$GITHUB_ENV"
+          echo "CGO_LDFLAGS=-L$lvgl_build" >> "$GITHUB_ENV"
       - run: make check && go test -race ./... && make build
