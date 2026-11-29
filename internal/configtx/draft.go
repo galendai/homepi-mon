@@ -319,7 +319,7 @@ func (d *Draft) TestProvider(ctx context.Context, id string) (TestResult, error)
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	started := d.svc.opts.Now()
-	metrics, err := conn.Collect(cctx)
+	metrics, err := conn.Collect(connector.WithForceRefresh(cctx))
 	elapsed := d.svc.opts.Now().Sub(started)
 	res := TestResult{
 		ProviderID:   spec.ID,

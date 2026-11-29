@@ -138,6 +138,12 @@ func (c *Config) validateProviders() error {
 		if p.AccountLabel == "" {
 			return fmt.Errorf("providers[%d].account_label is required", i)
 		}
+		if p.Type == "antigravity_usage" {
+			if err := p.ValidateAntigravityUsage(); err != nil {
+				return fmt.Errorf("providers[%d]: %w", i, err)
+			}
+			continue
+		}
 		if err := validateRegion(p); err != nil {
 			return fmt.Errorf("providers[%d]: %w", i, err)
 		}
@@ -165,6 +171,38 @@ func (c *Config) validateProviders() error {
 		if err := validateProviderOptions(p.Options); err != nil {
 			return fmt.Errorf("providers[%d]: %w", i, err)
 		}
+	}
+	return nil
+}
+
+// AntigravityMinInterval and AntigravityMinStaleAfter bound quota collection.
+const (
+	AntigravityMinInterval   = 5 * time.Minute
+	AntigravityMinStaleAfter = 15 * time.Minute
+)
+
+// ValidateAntigravityUsage checks the same provider contract for config files,
+// management drafts and direct connector construction.
+func (p ProviderConfig) ValidateAntigravityUsage() error {
+	switch {
+	case p.SecretRef != "":
+		return errors.New("type=antigravity_usage must not set secret_ref")
+	case p.AuthFile != "":
+		return errors.New("type=antigravity_usage must not set auth_file")
+	case p.Region != "global":
+		return errors.New("type=antigravity_usage requires region=global")
+	case p.BaseURL != "":
+		return errors.New("type=antigravity_usage must not set base_url")
+	case len(p.Options) > 0:
+		return errors.New("type=antigravity_usage does not accept options")
+	}
+	interval, err := p.IntervalDuration()
+	if err != nil || interval < AntigravityMinInterval {
+		return errors.New("type=antigravity_usage interval must be >=5m")
+	}
+	stale, err := p.StaleAfterDuration()
+	if err != nil || stale < AntigravityMinStaleAfter || stale < interval {
+		return errors.New("type=antigravity_usage stale_after must be >=15m and >= interval")
 	}
 	return nil
 }

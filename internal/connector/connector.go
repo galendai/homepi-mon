@@ -27,6 +27,19 @@ type Connector interface {
 	Collect(ctx context.Context) ([]protocol.ProviderMetric, error)
 }
 
+type forceRefreshKey struct{}
+
+// WithForceRefresh marks an operator-requested collection as requiring a fresh reading.
+func WithForceRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceRefreshKey{}, true)
+}
+
+// IsForceRefresh reports whether the caller requested a fresh reading.
+func IsForceRefresh(ctx context.Context) bool {
+	force, _ := ctx.Value(forceRefreshKey{}).(bool)
+	return force
+}
+
 // HomeLabReporter is implemented by connectors that publish bounded current
 // HomeLab entities in addition to (or instead of) Provider metrics.
 type HomeLabReporter interface {
