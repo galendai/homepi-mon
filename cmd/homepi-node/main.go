@@ -92,10 +92,9 @@ Usage:
                                  manage the user-level service
   %s --version                   print version information
 
-Phase 1 mock data path is documented in .vibe/IMPL-001-Phase1-P1-01-to-P1-03.md.
-Provider configuration, OS credential storage and the official connectors
-are delivered by tasks P1-04 through P1-06. Phases 2 through 4 add the local
-Web Admin, five-page HomeLab dashboard and allowlisted remote display control.
+See README.md and .vibe/HL-Spec.md for quick-start mock data, provider
+configuration, OS credential storage, local Web Admin, HomeLab dashboard,
+and allowlisted remote display control.
 `, binaryName, buildinfo.Short(),
 		binaryName, binaryName, binaryName,
 		binaryName, binaryName, binaryName, binaryName, binaryName, binaryName)

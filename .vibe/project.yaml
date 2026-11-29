@@ -1,0 +1,16 @@
+# workflow: vibe-v2 preserves compatibility with optional `vibe verify <target> --json`.
+workflow: vibe-v2
+edition: lean-v3
+
+verify:
+  fast: make check
+  full: make check && go test -race ./... && make build
+
+design_paths:
+  - "internal/protocol/**"
+  - "internal/secretstore/**"
+  - "internal/deviceacl/**"
+  - "internal/tlsconfig/**"
+  - "internal/displaydeploy/**"
+  - "internal/remotecontrol/**"
+  - "internal/configtx/**"

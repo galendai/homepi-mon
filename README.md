@@ -7,7 +7,7 @@ HomePi Monitor is a two-node, self-hosted dashboard for showing current AI codin
 The project also includes a loopback-only Web Admin for managing providers and deploying validated Display settings, a GUI HOME landing page followed by five rotating Provider/HomeLab pages, and a local administrator CLI for allowlisted remote display commands.
 
 > [!IMPORTANT]
-> HomePi Monitor is under active development. Phase 1 through Phase 4 code and automated gates are implemented. Native Windows/Linux node lifecycle checks, real-account/provider comparisons, real HomeLab service failure tests, and final physical-screen review remain explicit manual acceptance items. See [Development Plan](.vibe/Development-Plan.md) for the authoritative status.
+> HomePi Monitor is under active development. Phase 1 through Phase 4 code and automated gates are implemented. Native Windows/Linux node lifecycle checks, real-account/provider comparisons, real HomeLab service failure tests, and final physical-screen review remain explicit manual acceptance items. See [Roadmap](.vibe/roadmap.md) for the authoritative status.
 
 ## Table of contents
 
@@ -875,7 +875,7 @@ The `.vibe` directory is the source of truth for scope and acceptance:
 
 - [Product Requirements](.vibe/PRD.md)
 - [High-level Specification](.vibe/HL-Spec.md)
-- [Development Plan](.vibe/Development-Plan.md)
+- [Roadmap](.vibe/roadmap.md)
 - [Node Collection Specification](.vibe/Module-Spec-001-NodeDataCollection.md)
 - [TUI Dashboard Specification](.vibe/Module-Spec-002-TUIDashboard.md)
 - [Web Admin Specification](.vibe/Module-Spec-005-WebAdmin.md)

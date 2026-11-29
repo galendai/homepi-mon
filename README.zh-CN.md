@@ -7,7 +7,7 @@ HomePi Monitor 是一个双节点、自托管的 Raspberry Pi 信息屏项目，
 项目还提供只监听本机 loopback 的 Web Admin，可管理 Provider 和部署经验证的 Display 配置；GUI 启动时显示 HOME，随后轮播五页 Provider/HomeLab 数据，并支持通过本机管理员 CLI 发布允许列表内的远程显示命令。
 
 > [!IMPORTANT]
-> HomePi Monitor 仍在持续开发。Phase 1 至 Phase 4 的代码与自动化门禁已经实现；Windows/Linux node 原生生命周期、真实账号/Provider 对账、真实 HomeLab 服务故障矩阵和最终物理屏肉眼检查仍是明确保留的手动验收项。权威状态见[开发计划](.vibe/Development-Plan.md)。
+> HomePi Monitor 仍在持续开发。Phase 1 至 Phase 4 的代码与自动化门禁已经实现；Windows/Linux node 原生生命周期、真实账号/Provider 对账、真实 HomeLab 服务故障矩阵和最终物理屏肉眼检查仍是明确保留的手动验收项。权威状态见[路线图](.vibe/roadmap.md)。
 
 ## 目录
 
@@ -875,7 +875,7 @@ kiosk 需要 60×20 控制台。调整 Linux console 字体、屏幕旋转或 fr
 
 - [产品需求](.vibe/PRD.md)
 - [高层规格](.vibe/HL-Spec.md)
-- [开发计划](.vibe/Development-Plan.md)
+- [路线图](.vibe/roadmap.md)
 - [Node 数据采集规格](.vibe/Module-Spec-001-NodeDataCollection.md)
 - [TUI Dashboard 规格](.vibe/Module-Spec-002-TUIDashboard.md)
 - [Web Admin 规格](.vibe/Module-Spec-005-WebAdmin.md)
