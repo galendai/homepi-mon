@@ -103,6 +103,7 @@ The Pi never receives provider keys, `auth.json`, cookies, authorization headers
 |---|---|---|---|
 | `codex_usage` | Codex (wham/usage) | Existing Codex CLI `auth.json`, read-only | Compatibility usage endpoint |
 | `grok_usage` | Grok Usage | Official Grok CLI `auth.json`, read-only | CLI billing credits endpoint for the consumer weekly subscription quota |
+| `antigravity_usage` | Antigravity Usage | Official CLI status line on macOS or Linux | Separate remaining quota and reset time for the Gemini and Claude/GPT pools |
 | `minimax_coding` | MiniMax Coding Plan | MiniMax API / subscription key | Token Plan with one bounded legacy fallback |
 | `kimi_coding` | Kimi Coding Plan | Dedicated Coding Plan API key | China mainland 5-hour/weekly remaining quota and monthly usage (`region=cn`) |
 | `opencode_go` | OpenCode Go | Go API key from the OpenCode console | 5-hour, weekly and monthly subscription quota |
@@ -393,6 +394,28 @@ homepi-node provider add \
 
 The connector reads `~/.grok/auth.json` read-only and actively requests the official CLI billing credits endpoint. Responses with `creditUsagePercent` produce the weekly percentage. When Unified Billing omits that field and the weekly period contains the collection time, HomePi follows the official CLI interpretation of 0% used and displays 100% remaining with the real reset time. An explicit `null` remains `N/A`; an omitted percentage with an expired or future period is a schema error. It never starts Grok, refreshes tokens, or modifies the auth file. Use `-auth-file` only when the CLI auth state is stored at a different local path; a validated custom region can target a compatible proxy.
 
+To monitor Antigravity, run `agy` as the same OS user as `homepi-node`. Add this block to your CLI settings in `~/.gemini/antigravity-cli/settings.json`, then start a CLI session. Make sure `homepi-node` is on the CLI's PATH. If you already use a custom status line, pass a copy of its input to the HomePi command from your existing script. [Google's status line configuration](https://antigravity.google/docs/cli/statusline/)
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "homepi-node antigravity-statusline",
+    "stack_with_default": true
+  }
+}
+```
+
+Add the provider and test the first reading. The node checks for updates every 5 minutes by default and marks observations older than 20 minutes stale. The hook writes one quota file under `homepi-node/antigravity` in the OS user cache. If you set `HOMEPI_NODE_DATA_DIR`, give the CLI and the node the same absolute directory.
+
+```bash
+homepi-node provider add \
+  -id agy-main \
+  -type antigravity_usage \
+  -account-label main
+homepi-node provider test -id agy-main
+```
+
 Add an API-key provider without putting the key in argv or shell history:
 
 ```bash
@@ -442,7 +465,7 @@ homepi-node provider test -id opencode-go
 
 In Web Admin, select **OpenCode Go**, enter the API key from the [OpenCode console](https://opencode.ai/auth), then **Save draft → Test → Apply**. The connector reads `https://opencode.ai/zen/go/v1/usage` once per collection. The compact overview row shows the 5-hour, weekly, and monthly remaining percentages in separate columns, together with the reset countdown; every percentage is remaining subscription quota. All three windows participate in alert and freshness checks. This does not show the separate Zen prepaid cash balance. Current `usage.rolling/weekly/monthly` responses and the older `rollingUsage/weeklyUsage/monthlyUsage` contract are supported; missing or invalid windows report a compatibility error. A validated `custom` region may target a compatible proxy; China mainland endpoints are not provided.
 
-On Linux+cgo GUI builds, the logical `CODING` page contains only Token Plan cards, with up to 6 subscriptions in an adaptive layout: 1–4 use 2×2 large cards with a 40 px primary value and a slim progress meter, while 5–6 switch to 2×3 compact cards with a 24 px primary value. The primary 5-hour/weekly/monthly window is selected by availability and is not repeated in the secondary row; remaining windows, reset countdown, and status stay visible. The logical `API` page is a separate native `API BALANCE` page with up to eight cards in a 2×4 grid. Each card shows the provider on the left and its balance on the right, such as `¥ 49.58` or `$ 12.00`. The currency is gray. Balance digits are teal, turning red for CNY amounts below `¥ 20.00`. Capacity and errors are independent: more entities, required ACTION text, no snapshot, or an over-wide value fall back only the current page to the complete ASCII layout below, and remote notices still replace native pages. On terminals and fallback paths, `CODING` defaults to a compact `OVERVIEW` containing plan quotas, API main balances, Pi health, snapshot age, and rotation state. A horizontal divider separates the title bar from its 13-row data area. If the complete overview exceeds that capacity or a main value is too wide, the display labels the fallback `COMPACT FULL` and rotates complete Coding cards through detail subpages such as `CODING PLANS 1/2`, using the configured CODING dwell interval (15 seconds by default). API balances remain available on the separate API page. Subpages continue rotating during a critical quota alert so every subscription remains visible. Page IDs and environment settings are unchanged. Offline `homepi-display preview --snapshot PATH --layout compact` rejects overflow; `--layout current` replays the original three-line Coding cards.
+On Linux+cgo GUI builds, the logical `CODING` page contains only Token Plan cards, with up to six subscriptions per subpage. One to four use 2×2 large cards with a 40 px primary value and a slim progress meter, while 5–6 switch to 2×3 compact cards with a 24 px primary value. Seven or more subscriptions rotate at the configured Coding dwell, with titles such as `TOKEN PLAN 1/2` and `TOKEN PLAN 2/2`. The primary 5-hour/weekly/monthly window is selected by availability and is not repeated in the secondary row; remaining windows, reset countdown, and status stay visible. The logical `API` page is a separate native `API BALANCE` page with up to eight cards in a 2×4 grid. Each card shows the provider on the left and its balance on the right, such as `¥ 49.58` or `$ 12.00`. The currency is gray. Balance digits are teal, turning red for CNY amounts below `¥ 20.00`. Required ACTION text, a missing snapshot, or an over-wide value sends the affected page to the ASCII layout. More than eight API cards also trigger this fallback on the API page. Remote notices still replace native pages. On terminals and fallback paths, `CODING` defaults to a compact `OVERVIEW` containing plan quotas, API main balances, Pi health, snapshot age, and rotation state. A horizontal divider separates the title bar from its 13-row data area. If the complete overview exceeds that capacity or a main value is too wide, the display labels the fallback `COMPACT FULL` and rotates complete Coding cards through detail subpages such as `CODING PLANS 1/2`, using the configured CODING dwell interval (15 seconds by default). API balances remain available on the separate API page. Subpages continue rotating during a critical quota alert so every subscription remains visible. Page IDs and environment settings are unchanged. Offline `homepi-display preview --snapshot PATH --layout compact` rejects overflow; `--layout current` replays the original three-line Coding cards.
 
 The native title bars show `HOME`, `TOKEN PLAN`, `API BALANCE`, and `OPENCLASH` instead of the hostname, with no duplicate second-row title. The OpenClash page is a pure per-node card page: a 2×5 grid of 218×42 px cards with the same header, Pi status bar, and footer as the other data pages. The former `PROXY > exit`, connection-count, and test-age subtitle row is removed. The active exit is identified only by a brighter `#315464` card background and `#7FB3D5` border instead of a subtitle or selection marker. Each card contains one vertically centered line with only the node name and ping value; the name uses Source Han Sans SC 14 CJK and ping uses Montserrat 12. `FAIL`, `STALE`, `AUTH`, and `--` remain visible in the ping position when a numeric delay is unavailable. The header carries a separate `OPENCLASH n/m` sub-page label; each sub-page shows ten cards, so 19 nodes rotate through `OPENCLASH 1/2` and `OPENCLASH 2/2` at the configured 15-second dwell. Its C bridge measures every text against actual glyph metrics; a missing glyph or pixel overflow makes only this page fall back to ASCII instead of clipping.
 
@@ -844,6 +867,7 @@ homepi-node doctor
 
 - For `codex_usage`, repair login through the official Codex CLI; HomePi does not refresh it.
 - For `grok_usage`, repair or renew login through the official Grok CLI; HomePi does not log in, refresh, or modify `auth.json`.
+- For Antigravity, open `/usage` in an `agy` session on the node host. The status line supplies fresh readings while the CLI reports quota events. Running the desktop app or IDE alone leaves the last observation in place. If no new report arrives within the freshness budget, the cards show `STALE`. Manual refresh rereads the latest local report with its original timestamp. [Antigravity CLI quota panel](https://antigravity.google/docs/cli/commands/usage)
 - For Grok Unified Billing, an omitted percentage in a current weekly period follows the official CLI zero-usage interpretation (100% remaining). An explicit `null` still shows `N/A`; expired or future periods cannot supply this zero-usage fallback.
 - For API providers, re-enter the key through Web Admin and run the read-only test before Apply.
 - A schema error may mean the upstream provider changed its response. Preserve only a redacted sample when reporting it.

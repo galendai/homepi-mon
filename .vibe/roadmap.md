@@ -4,6 +4,7 @@
 
 - [ ] DietPi 实机升级 GUI Display 并迁移四屏启动参数，完成物理屏轮播顺序、停留时间与回滚验收
 - [ ] Web Admin 补齐 Provider 类型目录、OpenClash `selector` 表单字段与单实例启用校验提示
+- [ ] 接入 Google Antigravity 官方 CLI 状态行配额，分别展示 Gemini 与 Claude/GPT，原生 `TOKEN PLAN` 超过 6 卡时自动分页
 
 ## Next（下一阶段）
 

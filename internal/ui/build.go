@@ -268,7 +268,7 @@ type providerGroup struct {
 	action     string
 }
 
-// buildCards groups metrics by provider and renders one card per provider.
+// buildCards groups metrics that share a quota or balance card.
 //
 // A provider's rolling-5h window and weekly window are two metrics sharing one
 // card; the balance kind gets its own card in the API section. Grouping happens
@@ -284,8 +284,9 @@ func buildCards(metrics []protocol.ProviderMetric, group string, opts BuildOptio
 			continue
 		}
 		key := m.Provider
-		// Code review has a separate quota and must not replace Codex usage.
-		if group == GroupCoding && m.Provider == "openai" && strings.HasSuffix(m.ID, ".code_review") {
+		// Each Antigravity pool and the Codex code review quota have their own card.
+		codeReview := m.Provider == "openai" && strings.HasSuffix(m.ID, ".code_review")
+		if group == GroupCoding && (m.Provider == "antigravity" || codeReview) {
 			key = m.ID
 		}
 		g, ok := byProvider[key]
@@ -436,9 +437,13 @@ func (g *providerGroup) toCard(opts BuildOptions) (Card, bool, bool) {
 		card.Amount = ""
 		card.ResetLabel = ""
 		card.ResetFine = ""
-		card.ActionHint = "re-auth with official CLI on " + opts.FallbackNodeLabel
-		if g.provider == "opencode" {
+		switch g.provider {
+		case "antigravity":
+			card.ActionHint = "sign in via Antigravity on " + opts.FallbackNodeLabel
+		case "opencode":
 			card.ActionHint = "update Go API key on " + opts.FallbackNodeLabel
+		default:
+			card.ActionHint = "re-auth with official CLI on " + opts.FallbackNodeLabel
 		}
 	}
 

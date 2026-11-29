@@ -68,6 +68,7 @@ Phase 1 只支持一个活动远端 node。daemon 对 CLI 登录态严格只读�
 | MiniMax Coding Plan | 60 秒 | Token Plan/Coding Plan Key | 5 小时窗口余量、重置信息 | exact；双路径契约测试 |
 | Codex Usage | 5 分钟 | daemon 在远端本机只读 Codex 登录态 | 5 小时、每周、可选代码审查窗口 | verified/compatibility |
 | Grok Usage | 5 分钟 | daemon 在远端本机只读官方 Grok CLI `auth.json`，主动请求 CLI billing endpoint | 消费订阅每周共享用量池剩余百分比和重置时间 | verified/compatibility API |
+| Antigravity Usage | 5 分钟 | 节点同用户的官方 CLI 状态行 | Gemini 与 Claude/GPT 两个独立池的剩余百分比和重置时间 | verified/official_cli |
 | Kimi Coding Plan | 5 分钟 | Kimi Coding 专用 `sk-kimi-*` Key | 5 小时、每周窗口 | verified/compatibility |
 | OpenCode Go | 5 分钟 | OpenCode 控制台 Go API Key，系统凭据库引用 | 5 小时、每周、每月订阅剩余百分比和重置时间 | verified/compatibility |
 | DeepSeek API Balance | 5 分钟 | DeepSeek API Key | 总/赠金/充值余额 | exact |
@@ -120,6 +121,13 @@ OpenCode Go 补充：`opencode_go` 使用 `GET https://opencode.ai/zen/go/v1/usa
 - 快照 schema 1.3 增加可选 `openclash` 对象，最多保存 64 个节点的标准化当前展示状态。对象不得包含凭据、`secret_ref` 明文值、订阅 URL、连接对端/流程等连接 metadata，也不得保存 Provider 原始响应。`openclash` 缺省表示没有该 Provider 数据，不得伪造空成功状态。
 - 采集不执行 lan-router UCI 写入、PUT/POST、selector/节点切换或服务重启。唯一主动操作是 delay GET；该请求可以产生 HTTP 204 探测并更新 Mihomo 内存中的 delay history，这不改变 HomePi 的控制只读边界，也不得被描述为零副作用。
 - 本节规定代码行为，不表示已在 lan-router 或 Pi 上完成部署；部署与服务重启仍需要操作者单独授权。
+
+### 5.5 Antigravity 双配额池
+
+- CLI 主动向 `homepi-node antigravity-statusline` 的标准输入发送事件，输入上限为 1 MiB。只解析 `quota` 的 `gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly`。按池取最低的 `remaining_fraction`，并列取最早的 `reset_time`。显式零表示耗尽。活动桶的比例缺失、为 `null` 或越界，以及无效的绝对重置时间，均按 `schema_changed` 处理。禁用的桶和 AI 积分跳过，无可用订阅桶的事件不推进观测时间。[官方状态行 JSON 契约](https://antigravity.google/docs/cli/statusline/)
+- `<id>.gemini` 和 `<id>.claude` 分别输出 `limit=100`、`unit=percent` 的剩余量。窗口由所选桶的 `-5h` 或 `-weekly` 决定，临近重置的周配额仍属于周窗口。
+- 每个系统用户在用户缓存目录中保留一份 `homepi-node/antigravity/quota.json`，只包含观测时间和各池的百分比、窗口及重置时间。数值、窗口或重置时间变化时立即替换，相同内容最多每 5 分钟写一次。CLI 关闭后，Display 根据原观测时间显示 `STALE`。
+- 默认 `interval=5m`、`stale_after=20m`，下限分别为 5 分钟和 15 分钟，有效期还须覆盖采集间隔。同一文件版本的内存读数仅在观测未满 15 分钟且还能预留 1.2 个采集间隔时复用。新文件和手动刷新均触发重新读取。
 
 ## 6. 调度与错误策略
 
