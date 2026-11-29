@@ -4,7 +4,6 @@
 
 - [ ] DietPi 实机升级 GUI Display 并迁移四屏启动参数，完成物理屏轮播顺序、停留时间与回滚验收
 - [ ] Web Admin 补齐 Provider 类型目录、OpenClash `selector` 表单字段与单实例启用校验提示
-- [ ] 接入 Google Antigravity 官方 CLI 状态行配额，分别展示 Gemini 与 Claude/GPT，原生 `TOKEN PLAN` 超过 6 卡时自动分页
 
 ## Next（下一阶段）
 
@@ -24,3 +23,4 @@
 - Loopback Web Admin（Provider 草稿/只读测试/原子事务、后台服务版本漂移检测与一键更新、固定 SSH 操作的 Display 部署与回滚）
 - 允许列表内的本机 CLI 与 Web Admin 远程显示控制（切页、轮播、刷新、通知及持久幂等队列）
 - 迁移至 Vibe Lean v3 工作流并完成公开仓库全量 Git 历史环境隐私清洗
+- Google Antigravity 官方 CLI 状态行双池配额接入（`AGY Gemini` / `AGY Claude`）与原生 `TOKEN PLAN` 超 6 卡自动分页
