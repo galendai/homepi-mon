@@ -8,6 +8,9 @@ import (
 	"github.com/galendai/homepi-mon/internal/protocol"
 )
 
+// TokenPlanCardLimit matches the number of quota cards on one native display page.
+const TokenPlanCardLimit = 6
+
 type cardPageChrome struct {
 	TitleText    string
 	HeaderStatus string
@@ -129,6 +132,10 @@ func BuildTokenPlanModel(vm ViewModel) (TokenPlanModel, error) {
 	}
 	if len(model.Plans) == 0 {
 		model.PlanEmpty = "NO CODING DATA"
+	} else if len(model.Plans) > TokenPlanCardLimit {
+		plans, page, pages := window(model.Plans, TokenPlanCardLimit, vm.Now, vm.DwellSeconds, func(TokenPlanRow) bool { return false })
+		model.Plans = plans
+		model.TitleText = fmt.Sprintf("TOKEN PLAN %d/%d", page, pages)
 	}
 	return model, nil
 }

@@ -103,6 +103,7 @@ Pi 永远不会收到 Provider Key、`auth.json`、Cookie、Authorization Header
 |---|---|---|---|
 | `codex_usage` | Codex (wham/usage) | 只读既有 Codex CLI `auth.json` | 兼容性用量端点 |
 | `grok_usage` | Grok Usage | 只读官方 Grok CLI `auth.json` | CLI billing credits 端点返回的消费订阅每周共享用量池 |
+| `antigravity_usage` | Antigravity Usage | macOS 或 Linux 上的官方 CLI 状态行 | Gemini 和 Claude/GPT 两个池分别显示剩余百分比和重置时间 |
 | `minimax_coding` | MiniMax Coding Plan | MiniMax API / Subscription Key | Token Plan，带一次有界旧路径回退 |
 | `kimi_coding` | Kimi Coding Plan | Coding Plan 专用 API Key | 中国大陆版 5 小时/每周余量及月使用量（`region=cn`） |
 | `opencode_go` | OpenCode Go | OpenCode 控制台的 Go API Key | 5 小时、每周、每月订阅剩余额度 |
@@ -392,6 +393,28 @@ homepi-node provider add \
 
 连接器只读 `~/.grok/auth.json`，主动请求官方 CLI 使用的 billing credits 端点。响应包含 `creditUsagePercent` 时显示每周剩余百分比；Unified Billing 省略该字段且 weekly 周期覆盖采集时刻时，HomePi 按官方 CLI 的零用量语义显示 100% 剩余与真实重置时间。显式 `null` 仍显示 `N/A`；省略百分比且周期已过期或尚未开始时返回 schema 错误。连接器不会启动 Grok、刷新 Token 或修改认证文件。只有官方 CLI 使用其他本地路径时才需要通过 `-auth-file` 指定路径；也可以使用经过校验的 `custom` 区域兼容代理。
 
+在节点主机以运行 `homepi-node` 的系统用户启动 `agy`。在 `~/.gemini/antigravity-cli/settings.json` 中加入以下配置，确认 CLI 的 PATH 能找到 `homepi-node` 后，新开一个 CLI 会话。如果已有自定义状态行，可由原脚本将同一份标准输入另送一份给 HomePi 命令。[Google 状态行配置文档](https://antigravity.google/docs/cli/statusline/)
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "homepi-node antigravity-statusline",
+    "stack_with_default": true
+  }
+}
+```
+
+添加 Provider 并测试首次上报。节点默认每 5 分钟检查一次，有效期为 20 分钟。状态行命令在系统用户缓存目录的 `homepi-node/antigravity` 下保存一份配额文件。如使用 `HOMEPI_NODE_DATA_DIR`，请为 CLI 和节点设置相同的绝对目录。
+
+```bash
+homepi-node provider add \
+  -id agy-main \
+  -type antigravity_usage \
+  -account-label main
+homepi-node provider test -id agy-main
+```
+
 添加需要 API Key 的 Provider，同时避免把 Key 放入 argv 或 Shell 历史：
 
 ```bash
@@ -441,7 +464,7 @@ homepi-node provider test -id opencode-go
 
 在 Web Admin 选择 **OpenCode Go**，填入 [OpenCode 控制台](https://opencode.ai/auth) 的 API Key，再执行 **Save draft → Test → Apply**。连接器每次采集只读查询一次 `https://opencode.ai/zen/go/v1/usage`。紧凑总览一行分列显示 5 小时、每周、每月剩余比例和重置倒计时，三个百分比均为订阅剩余额度，全部参与告警与过期判断。此处不显示另行充值的 Zen 现金余额。支持当前 `usage.rolling/weekly/monthly` 和旧版 `rollingUsage/weeklyUsage/monthlyUsage` 响应；窗口缺失或非法时显示兼容性错误。可使用经过校验的 `custom` 区域兼容代理，无独立 `cn` 端点。
 
-Linux+cgo GUI 的逻辑 `CODING` 页仅显示 Token Plan，最多 6 个订阅并自适应排布：1–4 个使用 2×2 大卡、40 px 主余量和细进度条，5–6 个切换 2×3 紧凑卡、24 px 主余量；主值按 5 小时、每周、每月顺序选择实际可用窗口且不在底部重复，其余窗口、重置倒计时和状态仍完整显示。逻辑 `API` 页改为独立原生 `API BALANCE` 卡片页，最多 8 张卡片按 2×4 排列，每张卡片一行，左侧为服务商名称，右侧为余额，例如 `¥ 49.58` 或 `$ 12.00`。币种为灰色，数字为青绿色。人民币余额低于 `¥ 20.00` 时，数字显示为报警红色。两页独立处理容量和错误：实体更多、需要 ACTION 指引、无快照或值过宽时，仅当前页回退到下述完整 ASCII 布局，另一页不受影响；远程通知继续覆盖原生页。终端及回退路径的 `CODING` 页默认显示紧凑 `OVERVIEW`，同页包含订阅额度、API 主余额、Pi health、快照年龄和轮播状态。标题栏下方保留横向分割线，数据区为 13 行。完整总览超容量或主值过长时，显示 `COMPACT FULL` 并回退为 `CODING PLANS 1/2` 等完整 Coding 卡片详情子页，按配置的 CODING dwell 间隔切换（默认 15 秒）；API 余额仍可在独立 API 页查看。配额告警期间仍轮换子页，确保每个订阅都可见。远程通知结束后恢复当前页面。页面 ID 和环境配置沿用现有值。离线 `homepi-display preview --snapshot PATH --layout compact` 仍明确拒绝超容量输入，`--layout current` 可重放原三行 Coding 卡片。
+Linux+cgo GUI 的逻辑 `CODING` 页仅显示 Token Plan，每个子页最多容纳 6 个订阅。1–4 个使用 2×2 大卡、40 px 主余量和细进度条，5–6 个切换 2×3 紧凑卡、24 px 主余量。超过 6 个订阅时按 Coding 页配置的停留时间轮换，标题显示 `TOKEN PLAN 1/2`、`TOKEN PLAN 2/2` 等子页编号。主值按 5 小时、每周、每月顺序选择实际可用窗口且不在底部重复，其余窗口、重置倒计时和状态仍完整显示。逻辑 `API` 页改为独立原生 `API BALANCE` 卡片页，最多 8 张卡片按 2×4 排列，每张卡片一行，左侧为服务商名称，右侧为余额，例如 `¥ 49.58` 或 `$ 12.00`。币种为灰色，数字为青绿色。人民币余额低于 `¥ 20.00` 时，数字显示为报警红色。需要 ACTION 指引、缺少快照或数值过宽时，当前页回退到 ASCII 布局。API 卡片超过 8 张时，API 页也会触发回退。远程通知继续覆盖原生页。终端及回退路径的 `CODING` 页默认显示紧凑 `OVERVIEW`，同页包含订阅额度、API 主余额、Pi health、快照年龄和轮播状态。标题栏下方保留横向分割线，数据区为 13 行。完整总览超容量或主值过长时，显示 `COMPACT FULL` 并回退为 `CODING PLANS 1/2` 等完整 Coding 卡片详情子页，按配置的 CODING dwell 间隔切换（默认 15 秒）；API 余额仍可在独立 API 页查看。配额告警期间仍轮换子页，确保每个订阅都可见。远程通知结束后恢复当前页面。页面 ID 和环境配置沿用现有值。离线 `homepi-display preview --snapshot PATH --layout compact` 仍明确拒绝超容量输入，`--layout current` 可重放原三行 Coding 卡片。
 
 四个原生页面的标题栏固定显示 `HOME`、`TOKEN PLAN`、`API BALANCE`、`OPENCLASH`，不显示 hostname，也不绘制重复的第二行标题。OpenClash 页为“每节点一卡”的纯卡片页：2×5、218×42 px 卡片，顶栏、Pi 状态栏和页脚与其他数据页一致。取消原 `PROXY > 当前出口`、连接数和测速年龄副标题栏；当前 active 出口仅通过更亮的 `#315464` 卡片背景和 `#7FB3D5` 边框区分，不再显示副标题或 selected 标记。每张卡只保留一行“名称 + ping”，名称使用 Source Han Sans SC 14 CJK，ping 使用 Montserrat 12，并按字体实际行高垂直居中；没有数值延迟时在 ping 位置显示 `FAIL`、`STALE`、`AUTH` 或 `--`。顶栏右侧使用独立 `OPENCLASH n/m` 子页标签；每个子页显示10张节点卡，19个节点按15秒 dwell 轮换 `OPENCLASH 1/2` 与 `OPENCLASH 2/2`。C 桥接按实际 glyph 度量测量文本；缺字或像素超宽时仅该页回退 ASCII，不做静默裁剪。
 
@@ -844,6 +867,7 @@ homepi-node doctor
 
 - `codex_usage` 必须通过官方 Codex CLI 修复登录；HomePi 不刷新登录态。
 - `grok_usage` 如需修复登录，应运行官方 Grok CLI；HomePi 不执行登录、刷新或修改 `auth.json`。
+- Antigravity 卡片可与节点主机上 `agy` 的 `/usage` 面板核对。新读数来自 CLI 的状态行上报。只运行桌面 App 或 IDE 时，显示端保留最近一次读数和观测时间。上报中断超过有效期后，卡片显示 `STALE`。手动刷新会重读最近一份本地数据。[Antigravity CLI 配额面板](https://antigravity.google/docs/cli/commands/usage)
 - Grok Unified Billing 在当前有效 weekly 周期内省略百分比字段时，按官方 CLI 的零用量语义显示 100% 剩余。显式 `null` 仍显示 `N/A`；已过期或尚未开始的周期不适用零用量兼容。
 - API Provider 应在 Web Admin 重新输入 Key，并在 Apply 前执行只读 Test。
 - Schema 错误可能表示上游响应发生变化；提交问题时只能保留脱敏样本。

@@ -207,6 +207,23 @@ func TestPixelScreenDrawsTokenPlanCards(t *testing.T) {
 		renderer.tokenPlanFrames[1].Plans[0].FiveHourTone != guirender.TokenPlanToneCritical {
 		t.Fatalf("low quota did not update: %+v", renderer.tokenPlanFrames)
 	}
+	vm.Coding = append(vm.Coding, ui.Card{Name: "Plan Seven", PercentLeft: &remaining, Status: protocol.DisplayOK})
+	vm.Now = time.Unix(0, 0)
+	if err := screen.draw(vm); err != nil {
+		t.Fatal(err)
+	}
+	vm.Now = vm.Now.Add(time.Duration(vm.DwellSeconds) * time.Second)
+	if err := screen.draw(vm); err != nil {
+		t.Fatal(err)
+	}
+	if len(renderer.tokenPlanFrames) != 4 || len(renderer.legacyFrames) != 0 {
+		t.Fatalf("pagination produced %d native frames and %d legacy frames", len(renderer.tokenPlanFrames), len(renderer.legacyFrames))
+	}
+	first, last := renderer.tokenPlanFrames[2], renderer.tokenPlanFrames[3]
+	if first.TitleText != "TOKEN PLAN 1/2" || first.PlanCount != guirender.TokenPlanRowCapacity ||
+		last.TitleText != "TOKEN PLAN 2/2" || last.PlanCount != 1 || last.Plans[0].Name != "Plan Seven" {
+		t.Fatalf("unexpected native subpages: %+v / %+v", first, last)
+	}
 }
 
 func TestPixelScreenTokenPlanFallbacksPreserveContent(t *testing.T) {
@@ -220,11 +237,6 @@ func TestPixelScreenTokenPlanFallbacksPreserveContent(t *testing.T) {
 		mutate func(*ui.ViewModel)
 		want   string
 	}{
-		"capacity": {func(vm *ui.ViewModel) {
-			for index := 1; index <= guirender.TokenPlanRowCapacity; index++ {
-				vm.Coding = append(vm.Coding, ui.Card{Name: fmt.Sprintf("PLAN-%d", index), PercentLeft: &remaining, Status: protocol.DisplayOK})
-			}
-		}, "PLAN-6"},
 		"action": {func(vm *ui.ViewModel) {
 			vm.Coding[0].Status = protocol.DisplayAuth
 			vm.Coding[0].ActionHint = "update API key on DEV-MAC"
