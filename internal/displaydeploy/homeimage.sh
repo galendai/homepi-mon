@@ -61,10 +61,10 @@ printf '%s\0%s\0%s\0%s' "$nonce" "$device" "$url" "$token" | sha256sum | cut -d'
 IFS= read -r digest <&3
 [[ $digest == default || $digest =~ ^[a-f0-9]{64}$ ]]
 
-# Write inside the kiosk-owned directory as the kiosk user. All destinations
-# are fixed, and a truncated SSH stream cannot replace the last valid image.
+# Stage and validate the payload as the kiosk user.
 [[ -d $dir && ! -L $dir ]]
-runuser -u homepi-display -- sh -eu -c '
+as_display() { runuser -u homepi-display -- "$@"; }
+temp=$(as_display sh -eu -c '
   cd /var/lib/homepi-display
   owner=$(id -u):$(id -g)
   case "$(stat -c %u:%g:%a .)" in
@@ -77,11 +77,7 @@ runuser -u homepi-display -- sh -eu -c '
     [ -f "$image" ]
     [ "$(stat -c %u:%g:%a "$image")" = "$owner:600" ]
   fi
-  same_process() { [ "$1" = "$(systemctl show homepi-display.service -p MainPID --value)" ]; }
-  if [ "$1" = default ]; then
-    same_process "$2"
-    rm -f -- "$image"
-  else
+  if [ "$1" != default ]; then
     umask 077
     temp=$(mktemp .home-image.XXXXXX)
     trap "rm -f -- $temp" EXIT
@@ -90,9 +86,23 @@ runuser -u homepi-display -- sh -eu -c '
     [ "$(wc -c < "$temp")" -eq 8192 ]
     actual=$(sha256sum "$temp")
     [ "${actual%% *}" = "$1" ]
-    same_process "$2"
-    mv -fT -- "$temp" "$image"
+    printf "%s\n" "$temp"
+    trap - EXIT
   fi
-' home-image "$digest" "$pid" <&3
+' home-image "$digest" <&3)
+if [[ $digest != default ]]; then
+  [[ $temp =~ ^\.home-image\.[A-Za-z0-9]{6}$ ]]
+  trap 'as_display rm -f -- "$dir/$temp"' EXIT
+fi
+
+# DietPi can run systemd without a system bus for the kiosk user. Recheck
+# the live service in the management session before committing as that user.
+[[ $(systemctl show "$unit" -p MainPID --value) == "$pid" ]]
+if [[ $digest == default ]]; then
+  as_display rm -f -- "$dir/home-image.rgb565"
+else
+  as_display mv -fT -- "$dir/$temp" "$dir/home-image.rgb565"
+  trap - EXIT
+fi
 echo applied
 HOMEPI_HOME_IMAGE

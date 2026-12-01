@@ -154,8 +154,10 @@ func TestHomeImageSSHTransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("systemctl", "#!/bin/sh\necho 42\n")
-	write("runuser", "#!/bin/sh\n[ \"$1 $2 $3\" = '-u homepi-display --' ] || exit 1\nshift 3\nexec \"$@\"\n")
+	// Minimal DietPi runs systemd without a system bus for the kiosk user.
+	write("main-pid", "42\n")
+	write("systemctl", "#!/bin/sh\n[ -z \"$HOMEPI_TEST_KIOSK_USER\" ] || exit 1\ncat \"${0%/*}/main-pid\"\n")
+	write("runuser", "#!/bin/sh\n[ \"$1 $2 $3\" = '-u homepi-display --' ] || exit 1\nshift 3\nexport HOMEPI_TEST_KIOSK_USER=1\nexec \"$@\"\n")
 	write("homepi-display", "#!/bin/sh\n[ \"$*\" = 'config home-image-capability' ] || exit 1\necho "+displayconfig.HomeImageCapability+"\n")
 	if err := os.Symlink(filepath.Join(dir, "homepi-display"), filepath.Join(proc, "exe")); err != nil {
 		t.Fatal(err)
@@ -178,29 +180,46 @@ func TestHomeImageSSHTransaction(t *testing.T) {
 	digest := fmt.Sprintf("%x", sha256.Sum256(pixels))
 	// Drive a real half-duplex exchange: wait for the script's challenge
 	// response before sending any pixels and closing stdin.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", script)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	err = exchangeHomeImage(stdin, stdout, nonce, func(received string) ([]byte, error) {
-		if received != proof {
-			return nil, errors.New("incorrect live credential proof")
+	exchange := func(payload []byte, restart bool) error {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "sh", "-c", script)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
 		}
-		return append([]byte(digest+"\n"), pixels...), nil
-	})
-	stdin.Close()
-	if waitErr := cmd.Wait(); waitErr != nil || err != nil {
-		t.Fatalf("live exchange: %v, process: %v", err, waitErr)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		err = exchangeHomeImage(stdin, stdout, nonce, func(received string) ([]byte, error) {
+			if received != proof {
+				return nil, errors.New("incorrect live credential proof")
+			}
+			if restart {
+				write("main-pid", "43\n")
+			}
+			return payload, nil
+		})
+		stdin.Close()
+		return errors.Join(err, cmd.Wait())
+	}
+	payload := append([]byte(digest+"\n"), pixels...)
+	if err := exchange(payload, false); err != nil {
+		t.Fatalf("live exchange: %v", err)
+	}
+	for _, action := range [][]byte{payload, []byte("default\n")} {
+		if err := exchange(action, true); err == nil {
+			t.Fatal("committed an image operation after the paired service restarted")
+		}
+		write("main-pid", "42\n")
+	}
+	if files, err := filepath.Glob(filepath.Join(dir, ".home-image.*")); err != nil || len(files) != 0 {
+		t.Fatalf("aborted transfer left staging files: %v, %v", files, err)
 	}
 	for _, bad := range [][]byte{pixels[:15], append(bytes.Clone(pixels), 1), make([]byte, len(pixels))} {
 		if _, err := run(digest, bad); err == nil {
