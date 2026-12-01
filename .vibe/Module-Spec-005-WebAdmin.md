@@ -112,6 +112,8 @@ Phase 2 当前实机范围为 macOS 主机与 `ssh dietpi` 可达的目标 Raspb
 
 Display 页面同时提供 Remote Kiosk control：目标只取已保存 profile 的 `device_id`，操作限定为切页、前后页、临时轮播、刷新、受限消息和亮度。每次操作展示 command ID、sequence、阶段状态和稳定错误码；浏览器不展示或保存控制凭据。
 
+Display 页的 **Home screen image** 接收 PNG 和 JPEG，在浏览器按图片方向居中裁切，以设备网格预览。目标来自已应用且仍配对的 Display profile。用户可单独应用图片或恢复内置场景。
+
 ### 5.4 视觉与交互体验
 
 - 界面采用清新的“薄荷海盐控制台”视觉语言：雾白与浅薄荷构成主要背景，柔和青蓝表示
@@ -219,6 +221,8 @@ Display 页面同时提供 Remote Kiosk control：目标只取已保存 profile 
 ### 8.3 HTTP 与持久状态契约
 
 - `GET /api/runtime` 读取本机两端的构建信息。可更新时，`POST /api/runtime/update` 接受空 JSON 对象和绑定已显示服务内容摘要的 `If-Match`，与其他写操作使用相同的同源及 CSRF 校验。
+- `GET /api/display/home-image` 读取已保存目标的设备 ID 与 revision。`PUT` 接收恰好 8192 字节的小端 RGB565 像素，`DELETE` 恢复内置场景。两项写操作均以 `If-Match` 核对目标和当前配对。像素仅在固定 SSH 会话核实运行中设备的配对凭据、GUI 能力和目录后才发送。Pi 校验摘要后原子替换 `/var/lib/homepi-display/home-image.rgb565`。
+
 - `GET /api/display/pages` 提供页面 ID、产品名称、用途、终端名称差异、持久数据页标记、原生渲染支持和 Home/OpenClash 固定时长。
 - `GET /api/display/profile` 返回草稿、revision、已保存的控制目标、脱敏的文件与进程启动设置、差异和 token 存在标记。
 - `PUT /api/display/profile` 只更新内存草稿。可编辑 SSH host、设备、Node URL、终端样式、五页和 dwell，以及 `home_only`、`page_subset`、`page_lock`。服务端推导证书指纹和凭据。浏览器用 `If-Match` 将保存、Test、Apply 绑定到所见 revision，冲突返回 409。修改表单使旧测试失效。

@@ -356,6 +356,8 @@ Apply 失败时，事务会恢复之前的配置和秘密集合。页面不会�
 > [!WARNING]
 > Apply 会真实重启当前用户的 `homepi-node` 服务。隔离查看界面时可使用 [`scripts/smoke-webadmin.sh`](scripts/smoke-webadmin.sh)，除非确实要更新已配置服务，否则不要点击 Apply。
 
+要更换时钟旁的图片，在 **Display → Home screen image** 选择 PNG 或 JPEG，检查正方形裁切预览后点击 **Apply image to Pi**。浏览器生成的 64×64 像素通过 SSH 写入已保存的 Display 目标。HOME 在下次刷新时显示新图，重启后仍可使用。点击 **Restore default image** 可恢复内置场景。设备需要已应用的 Display 配置，并运行支持自定义图片的 GUI 版本。
+
 ## 通过 CLI 管理 Provider
 
 CLI 与 Web Admin 共用同一个配置事务核心，适合自动化和故障恢复。

@@ -357,6 +357,8 @@ When the **Runtime alignment** banner shows **Service update required**, compare
 > [!WARNING]
 > Apply performs a real restart of the current user's `homepi-node` service. Use the smoke command in [`scripts/smoke-webadmin.sh`](scripts/smoke-webadmin.sh) for isolated UI inspection, and do not click Apply unless you intend to update the configured service.
 
+To change the picture next to the clock, open **Display → Home screen image** and choose a PNG or JPEG. Check the square crop in the preview, then select **Apply image to Pi**. The browser sends the 64×64 pixels to the saved Display over SSH. HOME picks up the image on its next redraw and keeps it across restarts. **Restore default image** brings back the built-in artwork. These controls require an applied Display profile and a running GUI build that supports custom images.
+
 ## Provider management from the CLI
 
 The CLI uses the same config transaction core as the Web Admin. It remains useful for automation and recovery.

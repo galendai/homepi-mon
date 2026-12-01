@@ -18,9 +18,10 @@ import (
 )
 
 type lvglRenderer struct {
-	mu     sync.Mutex
-	native *C.gui_renderer
-	closed bool
+	mu        sync.Mutex
+	native    *C.gui_renderer
+	closed    bool
+	homeImage *HomeImage
 }
 
 // NewRenderer opens a 480x320 RGB565 Linux framebuffer using LVGL's fbdev driver.
@@ -67,6 +68,14 @@ func (r *lvglRenderer) DrawHome(frame HomeFrame) error {
 		case 2:
 			return fmt.Errorf("guirender: %s contains a NUL byte", homeFieldNames[i])
 		}
+	}
+	if r.homeImage != frame.Image {
+		var pixels *C.uint8_t
+		if frame.Image != nil {
+			pixels = (*C.uint8_t)(unsafe.Pointer(&frame.Image[0]))
+		}
+		C.gui_renderer_set_home_image(r.native, pixels)
+		r.homeImage = frame.Image
 	}
 	C.gui_renderer_draw_home(r.native, C.int(frame.MonitorTone))
 	return nil

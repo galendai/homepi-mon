@@ -112,6 +112,7 @@ typedef struct {
 struct gui_renderer {
     lv_display_t *display;
     lv_obj_t *home;
+    lv_obj_t *home_icon_canvas;
     lv_obj_t *legacy_screen;
     lv_obj_t *legacy_text;
     lv_obj_t *title_label;
@@ -182,9 +183,8 @@ static lv_color_t pixel_color(char pixel)
     }
 }
 
-static lv_color_t pixel_grid_color(char pixel)
+static lv_color_t pixel_grid_color(lv_color_t color)
 {
-    lv_color_t color = pixel_color(pixel);
     /* Use a dimmer shade of the cell color for its one-pixel LED grid. */
     return lv_color_make((uint8_t)(color.red * 4 / 5),
                          (uint8_t)(color.green * 4 / 5),
@@ -218,6 +218,36 @@ static lv_obj_t *make_label(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, i
 }
 
 
+static lv_color_t unpack_rgb565(const uint8_t *bytes)
+{
+    uint16_t value = (uint16_t)(bytes[0] | (bytes[1] << 8));
+    uint8_t red = value >> 11;
+    uint8_t green = (value >> 5) & 0x3F;
+    uint8_t blue = value & 0x1F;
+    return lv_color_make((red << 3) | (red >> 2),
+                         (green << 2) | (green >> 4),
+                         (blue << 3) | (blue >> 2));
+}
+
+void gui_renderer_set_home_image(gui_renderer *renderer, const uint8_t *pixels)
+{
+    lv_obj_t *icon = renderer->home_icon_canvas;
+    for(int y = 0; y < HOME_ICON_SIZE; y++) {
+        for(int x = 0; x < HOME_ICON_SIZE; x++) {
+            lv_color_t color = pixels ? unpack_rgb565(pixels + 2 * (y * HOME_ICON_SIZE + x))
+                                      : pixel_color(home_icon[y][x]);
+            lv_color_t grid = pixel_grid_color(color);
+            for(int dy = 0; dy < ICON_SCALE; dy++) {
+                for(int dx = 0; dx < ICON_SCALE; dx++) {
+                    lv_color_t cell = (dx == ICON_SCALE - 1 || dy == ICON_SCALE - 1) ? grid : color;
+                    lv_canvas_set_px(icon, x * ICON_SCALE + dx, y * ICON_SCALE + dy, cell, LV_OPA_COVER);
+                }
+            }
+        }
+    }
+    lv_obj_invalidate(icon);
+}
+
 static void build_home(gui_renderer *renderer)
 {
     lv_obj_t *screen = renderer->home;
@@ -229,19 +259,9 @@ static void build_home(gui_renderer *renderer)
     lv_obj_set_style_text_align(renderer->header_status, LV_TEXT_ALIGN_RIGHT, 0);
 
     lv_obj_t *icon = lv_canvas_create(screen);
+    renderer->home_icon_canvas = icon;
     lv_canvas_set_buffer(icon, renderer->icon_pixels, ICON_CANVAS_SIZE, ICON_CANVAS_SIZE, LV_COLOR_FORMAT_RGB565);
-    lv_canvas_fill_bg(icon, lv_color_hex(0x101517), LV_OPA_COVER);
-    for(int32_t y = 0; y < ICON_CANVAS_SIZE; y++) {
-        for(int32_t x = 0; x < ICON_CANVAS_SIZE; x++) {
-            char pixel = home_icon[y / ICON_SCALE][x / ICON_SCALE];
-            lv_color_t color = pixel_grid_color(pixel);
-            if(x % ICON_SCALE != ICON_SCALE - 1 && y % ICON_SCALE != ICON_SCALE - 1) {
-                color = pixel_color(pixel);
-            }
-            lv_canvas_set_px(icon, x, y, color, LV_OPA_COVER);
-        }
-    }
-    lv_obj_invalidate(icon);
+    gui_renderer_set_home_image(renderer, NULL);
     lv_image_set_antialias(icon, false);
     lv_obj_set_pos(icon, inset, 34);
 

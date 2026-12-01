@@ -43,21 +43,17 @@ func runConfigure(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	nodeDataDir, err := defaultDataDir()
+	if err != nil {
+		return err
+	}
 	secretDir := os.Getenv("HOMEPI_SECRET_DIR")
 	if secretDir == "" {
-		base, err := defaultDataDir()
-		if err != nil {
-			return err
-		}
-		secretDir = base + "/secrets"
+		secretDir = filepath.Join(nodeDataDir, "secrets")
 	}
 	dataDir := os.Getenv("HOMEPI_DATA_DIR")
 	if dataDir == "" {
-		base, err := defaultDataDir()
-		if err != nil {
-			return err
-		}
-		dataDir = base
+		dataDir = nodeDataDir
 	}
 	svc, err := configtx.New(context.Background(), configtx.Options{
 		ConfigPath:   *path,
@@ -73,7 +69,7 @@ func runConfigure(args []string) error {
 	if err != nil {
 		return err
 	}
-	displayManager, err := displaydeploy.New(*path, dataDir, secrets, nil)
+	displayManager, err := displaydeploy.New(*path, dataDir, secrets, nil, filepath.Join(nodeDataDir, "revoked.json"))
 	if err != nil {
 		return err
 	}

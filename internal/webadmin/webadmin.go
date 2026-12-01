@@ -230,6 +230,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/api/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("/api/display/pages", s.handleDisplayPages)
 	mux.HandleFunc("/api/display/profile", s.handleDisplayProfile)
+	mux.HandleFunc("/api/display/home-image", s.handleHomeImage)
 	mux.HandleFunc("/api/display/test", s.handleDisplayTest)
 	mux.HandleFunc("/api/display/apply", s.handleDisplayApply)
 	mux.HandleFunc("/api/display/control", s.handleDisplayControl)
