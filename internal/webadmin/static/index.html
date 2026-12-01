@@ -404,6 +404,27 @@
               <div id="kiosk-control-result" class="kiosk-result" aria-live="polite" hidden></div>
             </form>
           </article>
+          <article class="panel home-image-panel">
+            <div class="panel-heading"><h2>Home screen image</h2></div>
+            <form id="home-image-form">
+              <div class="home-image-controls">
+                <label><span>Image file</span>
+                  <input id="home-image-file" type="file" accept="image/png,image/jpeg" aria-describedby="home-image-help" disabled>
+                  <small id="home-image-help">Choose a PNG or JPEG. The center square fills the 64 × 64 pixel artwork on HOME.</small>
+                </label>
+                <p id="home-image-target">Reading the saved display…</p>
+                <div class="home-image-actions">
+                  <button id="home-image-apply" type="submit" class="primary" disabled>Apply image to Pi</button>
+                  <button id="home-image-restore" type="button" disabled>Restore default image</button>
+                </div>
+                <div id="home-image-feedback" class="inline-feedback" role="status" hidden></div>
+              </div>
+              <figure id="home-image-preview" hidden>
+                <canvas id="home-image-canvas" width="256" height="256" role="img" aria-label="Preview of the center crop with the display’s pixel grid"></canvas>
+                <figcaption>Screen preview · 256 × 256</figcaption>
+              </figure>
+            </form>
+          </article>
         </div>
       </section>
     </main>

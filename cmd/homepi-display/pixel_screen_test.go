@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/galendai/homepi-mon/internal/displayconfig"
 	"github.com/galendai/homepi-mon/internal/guirender"
 	"github.com/galendai/homepi-mon/internal/protocol"
 	"github.com/galendai/homepi-mon/internal/ui"
@@ -64,7 +67,7 @@ func TestPixelScreenFallsBackToFb1(t *testing.T) {
 		return &fakePixelRenderer{}, nil
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	screen, err := newPixelScreen(io.Discard, logger)
+	screen, err := newPixelScreen(io.Discard, logger, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +84,7 @@ func TestPixelScreenReportsAllFramebufferFailures(t *testing.T) {
 		return nil, errors.New("unavailable")
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if _, err := newPixelScreen(io.Discard, logger); err == nil ||
+	if _, err := newPixelScreen(io.Discard, logger, t.TempDir()); err == nil ||
 		!bytes.Contains([]byte(err.Error()), []byte("/dev/fb1")) {
 		t.Fatalf("missing framebuffer error = %v", err)
 	}
@@ -122,6 +125,62 @@ func TestPixelScreenSkipsUnchangedFramesAndPreservesRemoteNotice(t *testing.T) {
 	if len(renderer.legacyFrames) != 1 {
 		t.Fatal("unchanged remote notice was redrawn")
 	}
+}
+
+func TestPixelScreenHotReloadsCompleteHomeImages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), displayconfig.HomeImageFilename)
+	renderer := &fakePixelRenderer{}
+	screen := &pixelScreen{out: io.Discard, renderer: renderer, homeImagePath: path}
+	vm := ui.ViewModel{Page: string(ui.PageHome), Now: time.Now()}
+	writeImage := func(value []byte) {
+		t.Helper()
+		if err := os.WriteFile(path+".tmp", value, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".tmp", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(count int, want []byte) {
+		t.Helper()
+		if err := screen.draw(vm); err != nil {
+			t.Fatal(err)
+		}
+		if len(renderer.homeFrames) != count {
+			t.Fatalf("got %d HOME draws, want %d", len(renderer.homeFrames), count)
+		}
+		image := renderer.homeFrames[count-1].Image
+		if image == nil && want != nil || image != nil && !bytes.Equal(image[:], want) {
+			t.Fatal("HOME displayed unexpected image")
+		}
+	}
+	check(1, nil)
+	first := bytes.Repeat([]byte{0x00, 0xF8}, displayconfig.HomeImageSize/2)
+	writeImage(first)
+	check(2, first)
+	check(2, first)
+	writeImage(first)
+	check(2, first)
+	writeImage(first[:100])
+	check(2, first)
+	writeImage(append(bytes.Clone(first), 42))
+	check(2, first)
+
+	second := bytes.Repeat([]byte{0xE0, 0x07}, displayconfig.HomeImageSize/2)
+	writeImage(second)
+	vm.Page = string(ui.PageSystem)
+	check(2, first)
+	vm.Page = string(ui.PageHome)
+	check(3, second)
+	// A fresh process reads the last installed image on its first HOME draw.
+	renderer = &fakePixelRenderer{}
+	screen = &pixelScreen{out: io.Discard, renderer: renderer, homeImagePath: path}
+	check(1, second)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check(2, nil)
+	check(2, nil)
 }
 
 func TestPixelScreenRedrawsWhenOnlyHomeSummaryChanges(t *testing.T) {

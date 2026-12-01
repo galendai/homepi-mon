@@ -82,13 +82,14 @@ Usage:
   %s config validate --file PATH
                        validate a kiosk EnvironmentFile without starting
   %s config capabilities  report rotation env support and the renderer
+  %s config home-image-capability  report custom image support on GUI builds
   %s service-unit      print the DietPi systemd unit
   %s environment-example
                        print the 0600 environment-file template
   %s --version         print version information
 
 The kiosk never reads stdin and offers no on-screen controls.
-`, binaryName, buildinfo.Short(), binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName)
+`, binaryName, buildinfo.Short(), binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName)
 }
 
 func displayConfig(args []string) error {
@@ -100,8 +101,15 @@ func displayConfig(args []string) error {
 		}
 		return nil
 	}
+	if len(args) == 1 && args[0] == "home-image-capability" {
+		if !pixelGUIEnabled {
+			return errors.New("custom home images require the GUI build")
+		}
+		fmt.Println(displayconfig.HomeImageCapability)
+		return nil
+	}
 	if len(args) == 0 || args[0] != "validate" {
-		return errors.New("config requires validate or capabilities")
+		return errors.New("config requires validate, capabilities or home-image-capability")
 	}
 	fs := flag.NewFlagSet("config validate", flag.ContinueOnError)
 	path := fs.String("file", "", "EnvironmentFile to validate")
@@ -315,7 +323,7 @@ func kiosk(args []string) error {
 	defer stop()
 	var display kioskScreen
 	if pixelGUIEnabled {
-		display, err = newPixelScreen(os.Stdout, log)
+		display, err = newPixelScreen(os.Stdout, log, f.dataDir)
 		if err != nil {
 			return fmt.Errorf("pixel GUI: %w", err)
 		}

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct gui_renderer gui_renderer;
 
@@ -27,6 +28,7 @@ typedef struct gui_renderer gui_renderer;
 
 gui_renderer *gui_renderer_create(const char *device, char *error, size_t error_size);
 int gui_renderer_set_home_text(gui_renderer *renderer, int field, const char *text, size_t length);
+void gui_renderer_set_home_image(gui_renderer *renderer, const uint8_t *pixels);
 void gui_renderer_draw_home(gui_renderer *renderer, int monitor_tone);
 int gui_renderer_draw_legacy(gui_renderer *renderer, const char *text, size_t length);
 int gui_renderer_set_token_plan_text(gui_renderer *renderer, int field, const char *text, size_t length);

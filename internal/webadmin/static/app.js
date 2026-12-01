@@ -1,6 +1,7 @@
 // HomePi Web Admin client. Vanilla JS, no frameworks, no external
 // resources. All state-changing requests wait for the same-origin CSRF
 // bootstrap and all dynamic content is rendered with textContent.
+import { initHomeImage } from "./home-image.js";
 import { RotationEditor } from "./rotation-editor.js";
 
 (function () {
@@ -65,6 +66,7 @@ import { RotationEditor } from "./rotation-editor.js";
   var displayRevision = "";
   var displayRemote = {};
   var rotationEditor = new RotationEditor(displayForm, displayChanged);
+  var loadHomeImageTarget = initHomeImage(api);
   var displayLoad = 0;
   var kioskForm = document.getElementById("kiosk-control-form");
   var kioskAction = document.getElementById("kiosk-action");
@@ -234,7 +236,12 @@ import { RotationEditor } from "./rotation-editor.js";
         options.headers["X-CSRF-Token"] = csrfToken;
       }
       if (revision) options.headers["If-Match"] = '"' + revision + '"';
-      if (body !== undefined) options.body = JSON.stringify(body);
+      if (body instanceof Uint8Array) {
+        options.headers["Content-Type"] = "application/octet-stream";
+        options.body = body;
+      } else if (body !== undefined) {
+        options.body = JSON.stringify(body);
+      }
       if (timeout) options.signal = AbortSignal.timeout(timeout);
       return fetch(path, options).then(function (response) {
         return response.text().then(function (text) {
@@ -775,6 +782,7 @@ import { RotationEditor } from "./rotation-editor.js";
   }
 
   function loadDisplay() {
+    loadHomeImageTarget();
     var request = ++displayLoad;
     return Promise.all([api("GET", "/api/status"), api("GET", "/api/display/profile"), api("GET", "/api/display/pages")]).then(function (responses) {
       if (request !== displayLoad) return;

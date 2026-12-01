@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/galendai/homepi-mon/internal/displayconfig"
 	"github.com/galendai/homepi-mon/internal/guirender"
 	"github.com/galendai/homepi-mon/internal/protocol"
 	"github.com/galendai/homepi-mon/internal/ui"
@@ -20,6 +23,9 @@ type pixelScreen struct {
 	renderer      guirender.Renderer
 	mode          string
 	lastHome      guirender.HomeFrame
+	homeImagePath string
+	homeImageInfo os.FileInfo
+	homeImage     *guirender.HomeImage
 	lastTokenPlan guirender.TokenPlanFrame
 	lastAPIUsage  guirender.APIUsageFrame
 	lastOpenClash guirender.OpenClashFrame
@@ -28,7 +34,7 @@ type pixelScreen struct {
 
 var rendererFactory = guirender.NewRenderer
 
-func newPixelScreen(out io.Writer, log *slog.Logger) (*pixelScreen, error) {
+func newPixelScreen(out io.Writer, log *slog.Logger, dataDir string) (*pixelScreen, error) {
 	var failures []string
 	for _, device := range []string{"/dev/fb0", "/dev/fb1"} {
 		renderer, err := rendererFactory(device)
@@ -37,7 +43,7 @@ func newPixelScreen(out io.Writer, log *slog.Logger) (*pixelScreen, error) {
 			continue
 		}
 		log.Info("framebuffer selected", "device", device)
-		return &pixelScreen{out: out, renderer: renderer}, nil
+		return &pixelScreen{out: out, renderer: renderer, homeImagePath: filepath.Join(dataDir, displayconfig.HomeImageFilename)}, nil
 	}
 	return nil, fmt.Errorf("no usable framebuffer: %s", strings.Join(failures, "; "))
 }
@@ -55,12 +61,47 @@ func (s *pixelScreen) restore() {
 	_, _ = io.WriteString(s.out, seqResetStyle+seqShowCursor)
 }
 
+// currentHomeImage reads a complete replacement after its atomic rename. A
+// missing file selects the built-in scene; a failed read keeps the last image.
+func (s *pixelScreen) currentHomeImage() *guirender.HomeImage {
+	info, err := os.Lstat(s.homeImagePath)
+	if os.IsNotExist(err) {
+		s.homeImage, s.homeImageInfo = nil, nil
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() != displayconfig.HomeImageSize {
+		return s.homeImage
+	}
+	if s.homeImageInfo != nil && os.SameFile(s.homeImageInfo, info) && s.homeImageInfo.ModTime().Equal(info.ModTime()) {
+		return s.homeImage
+	}
+
+	file, err := os.Open(s.homeImagePath)
+	if err != nil {
+		return s.homeImage
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Size() != displayconfig.HomeImageSize {
+		return s.homeImage
+	}
+	var pixels guirender.HomeImage
+	if _, err := io.ReadFull(file, pixels[:]); err == nil {
+		s.homeImageInfo = opened
+		if s.homeImage == nil || *s.homeImage != pixels {
+			s.homeImage = &pixels
+		}
+	}
+	return s.homeImage
+}
+
 func (s *pixelScreen) draw(vm ui.ViewModel) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ui.Page(strings.ToUpper(vm.Page)) == ui.PageHome && vm.RemoteNotice == nil {
 		home := ui.BuildHomeModel(vm)
 		frame := guirender.HomeFrame{
+			Image:     s.currentHomeImage(),
 			TitleText: home.TitleText, TimeText: home.TimeText, DateText: home.DateText,
 			TemperatureText: home.TemperatureText, ConditionText: home.ConditionText,
 			HighText: home.HighText, LowText: home.LowText,

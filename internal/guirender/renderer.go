@@ -1,9 +1,17 @@
 package guirender
 
-import "errors"
+import (
+	"errors"
 
-// HomeFrame contains display-ready strings for the 480x320 home screen.
+	"github.com/galendai/homepi-mon/internal/displayconfig"
+)
+
+// HomeImage is an immutable row-major 64x64 image of little-endian RGB565 pixels.
+type HomeImage [displayconfig.HomeImageSize]byte
+
+// HomeFrame contains display-ready content for the 480x320 home screen.
 type HomeFrame struct {
+	Image           *HomeImage // nil selects the built-in scene
 	TitleText       string
 	TimeText        string
 	DateText        string

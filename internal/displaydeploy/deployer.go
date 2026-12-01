@@ -385,7 +385,7 @@ func (m *Manager) currentProfile() (Profile, bool, error) {
 	return m.savedProfile()
 }
 
-func (m *Manager) savedProfile() (Profile, bool, error) {
+func (m *Manager) readSavedProfile() (Profile, bool, error) {
 	raw, err := os.ReadFile(m.profilePath())
 	if err == nil {
 		var p Profile
@@ -396,6 +396,13 @@ func (m *Manager) savedProfile() (Profile, bool, error) {
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return Profile{}, false, fmt.Errorf("display deploy: read profile: %w", err)
+	}
+	return Profile{}, false, nil
+}
+
+func (m *Manager) savedProfile() (Profile, bool, error) {
+	if p, saved, err := m.readSavedProfile(); saved || err != nil {
+		return p, saved, err
 	}
 	cfg, err := config.Load(m.configPath)
 	if err != nil {
