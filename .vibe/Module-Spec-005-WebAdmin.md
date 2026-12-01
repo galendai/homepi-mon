@@ -221,7 +221,7 @@ Display 页的 **Home screen image** 接收 PNG 和 JPEG，在浏览器按图片
 ### 8.3 HTTP 与持久状态契约
 
 - `GET /api/runtime` 读取本机两端的构建信息。可更新时，`POST /api/runtime/update` 接受空 JSON 对象和绑定已显示服务内容摘要的 `If-Match`，与其他写操作使用相同的同源及 CSRF 校验。
-- `GET /api/display/home-image` 读取已保存目标的设备 ID 与 revision；`PUT` 接收恰好 8192 字节的小端 RGB565 像素，`DELETE` 恢复内置场景。两项写操作均以 `If-Match` 核对目标，使用固定 SSH 操作校验运行中的设备身份、GUI 能力和目录。Pi 校验摘要后原子替换 `/var/lib/homepi-display/home-image.rgb565`。
+- `GET /api/display/home-image` 读取已保存目标的设备 ID 与 revision。`PUT` 接收恰好 8192 字节的小端 RGB565 像素，`DELETE` 恢复内置场景。两项写操作均以 `If-Match` 核对目标和当前配对。像素仅在固定 SSH 会话核实运行中设备的配对凭据、GUI 能力和目录后才发送。Pi 校验摘要后原子替换 `/var/lib/homepi-display/home-image.rgb565`。
 
 - `GET /api/display/pages` 提供页面 ID、产品名称、用途、终端名称差异、持久数据页标记、原生渲染支持和 Home/OpenClash 固定时长。
 - `GET /api/display/profile` 返回草稿、revision、已保存的控制目标、脱敏的文件与进程启动设置、差异和 token 存在标记。

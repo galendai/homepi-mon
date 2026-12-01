@@ -12,30 +12,46 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/galendai/homepi-mon/internal/deviceacl"
 	"github.com/galendai/homepi-mon/internal/displayconfig"
 )
 
+// The runner records exactly what the exchange writes into SSH stdin. The
+// callback receives the same bounded response stream used by production.
 type imageRunner struct {
-	host, script string
-	input        []byte
-	reply        string
+	Runner
+	host, token, device, url, reply string
+	input                           bytes.Buffer
+	waiting                         func()
 }
 
-func (r *imageRunner) Run(_ context.Context, host, script string, input []byte) ([]byte, error) {
-	r.host, r.script, r.input = host, script, input
-	return []byte(r.reply), nil
+type fixtureInput struct{ *bytes.Buffer }
+
+func (fixtureInput) Close() error { return nil }
+
+func (r *imageRunner) sendHomeImage(_ context.Context, host, nonce string, authorize func(string) ([]byte, error)) error {
+	r.host = host
+	r.input.Reset()
+	proof := homeImageProof(nonce, r.device, r.url, r.token)
+	if r.waiting != nil {
+		r.waiting()
+	}
+	replies := strings.NewReader(proof + "\n" + r.reply + "\n")
+	return exchangeHomeImage(fixtureInput{&r.input}, replies, nonce, authorize)
 }
 
 func TestHomeImageUsesSavedPairedProfile(t *testing.T) {
 	m, _, _ := newTestManager(t)
-	r := &imageRunner{reply: "applied"}
+	r := &imageRunner{reply: "applied", token: "device-secret"}
 	m.runner = r
 	ctx := t.Context()
 	p, _, err := m.savedProfile()
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.device, r.url = p.DeviceID, p.NodeURL
 	draft := p
 	draft.SSHHost = "draft-target"
 	m.candidate = &draft
@@ -46,31 +62,65 @@ func TestHomeImageUsesSavedPairedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, rev, err := m.HomeImageTarget(ctx)
-	if err != nil || id != p.DeviceID || rev != profileHash(p) {
+	if err != nil || id != p.DeviceID || rev != homeImageRevision(p, r.token) {
 		t.Fatalf("saved target %q %q %v", id, rev, err)
 	}
 	pixels := bytes.Repeat([]byte{0x23, 0xda}, displayconfig.HomeImageSize/2)
 	if err := m.SetHomeImage(ctx, profileHash(draft), pixels); !errors.Is(err, ErrHomeImageTargetChanged) {
 		t.Fatalf("accepted stale target: %v", err)
 	}
-	if err := m.SetHomeImage(ctx, rev, pixels[:10]); err == nil || r.script != "" {
+	if err := m.SetHomeImage(ctx, rev, pixels[:10]); err == nil || r.host != "" {
 		t.Fatal("invalid operation reached SSH")
 	}
 	if err := m.SetHomeImage(ctx, rev, pixels); err != nil {
 		t.Fatal(err)
 	}
-	if r.host != p.SSHHost || r.script != homeImageScript {
-		t.Fatal("transfer did not use the saved host and fixed script")
+	if r.host != p.SSHHost {
+		t.Fatal("transfer did not use the saved host")
 	}
-	header := fmt.Sprintf("%x\n%x\n", sha256.Sum256([]byte(p.DeviceID+"\n"+p.NodeURL)), sha256.Sum256(pixels))
-	if !bytes.Equal(r.input, append([]byte(header), pixels...)) {
+	_, payload, ok := bytes.Cut(r.input.Bytes(), []byte("\n"))
+	header := fmt.Sprintf("%x\n", sha256.Sum256(pixels))
+	if !ok || !bytes.Equal(payload, append([]byte(header), pixels...)) {
 		t.Fatal("unexpected transfer envelope")
 	}
-	for reply, want := range map[string]error{"unsupported": ErrHomeImageUnsupported, "target_changed": ErrHomeImageTargetChanged, "applied": nil} {
-		r.reply = reply
-		if err := m.SetHomeImage(ctx, rev, nil); !errors.Is(err, want) || !bytes.HasSuffix(r.input, []byte("\ndefault\n")) {
-			t.Fatalf("restore %q: %v", reply, err)
+	if err := m.SetHomeImage(ctx, rev, nil); err != nil || !bytes.HasSuffix(r.input.Bytes(), []byte("\ndefault\n")) {
+		t.Fatalf("restore: %v", err)
+	}
+
+	// Re-pair under the same ID and credential reference. An old browser
+	// revision may not target the new Pi, and an old Pi cannot receive pixels
+	// even when the operator reloads and has the current target revision.
+	if err := m.store.Set(ctx, p.DeviceTokenRef, "new-pairing"); err != nil {
+		t.Fatal(err)
+	}
+	_, current, err := m.HomeImageTarget(ctx)
+	if err != nil || current == rev {
+		t.Fatal("revision survived a re-pair")
+	}
+	r.host = ""
+	if err := m.SetHomeImage(ctx, rev, pixels); !errors.Is(err, ErrHomeImageTargetChanged) || r.host != "" {
+		t.Fatal("stale browser contacted the new pairing")
+	}
+	if err := m.SetHomeImage(ctx, current, pixels); !errors.Is(err, ErrHomeImageTargetChanged) || r.input.Len() != 65 {
+		t.Fatal("old kiosk received more than a random challenge")
+	}
+	r.token = "new-pairing"
+	if err := m.SetHomeImage(ctx, current, pixels); err != nil {
+		t.Fatal(err)
+	}
+	acl := deviceacl.New()
+	acl.Add(r.token)
+	r.waiting = func() {
+		if err := acl.Save(m.revocationPath); err != nil {
+			t.Fatal(err)
 		}
+	}
+	if err := m.SetHomeImage(ctx, current, pixels); !errors.Is(err, ErrHomeImageTargetChanged) || r.input.Len() != 65 {
+		t.Fatal("revocation during challenge released pixels")
+	}
+	r.host = ""
+	if err := m.SetHomeImage(ctx, current, nil); !errors.Is(err, ErrHomeImageTargetChanged) || r.host != "" {
+		t.Fatal("revoked credential authorized a restore")
 	}
 	p.DeviceID = "no-longer-paired"
 	if err := m.saveProfile(p); err != nil {
@@ -110,23 +160,47 @@ func TestHomeImageSSHTransaction(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "homepi-display"), filepath.Join(proc, "exe")); err != nil {
 		t.Fatal(err)
 	}
-	write("proc/42/environ", "HOMEPI_DEVICE_ID=old\x00HOMEPI_NODE_URL=https://example.test\x00HOMEPI_DISPLAY_DATA_DIR="+dir+"\x00")
-	args := "homepi-display\x00run\x00--pages=HOME,API\x00-device-id\x00pi-kiosk\x00"
+	write("proc/42/environ", "HOMEPI_DEVICE_TOKEN=env-test-token\x00HOMEPI_DEVICE_ID=old\x00HOMEPI_NODE_URL=https://example.test\x00HOMEPI_DISPLAY_DATA_DIR="+dir+"\x00")
+	args := "homepi-display\x00run\x00--token=flag-test-token\x00--pages=HOME,API\x00-device-id\x00pi-kiosk\x00"
 	write("proc/42/cmdline", args)
-	binding := sha256.Sum256([]byte("pi-kiosk\nhttps://example.test"))
+	nonce := strings.Repeat("ac", 32)
+	proof := homeImageProof(nonce, "pi-kiosk", "https://example.test", "env-test-token")
 	script := strings.NewReplacer("/proc/$pid", dir+"/proc/$pid", "/etc/homepi-display", dir,
 		"/usr/local/bin/homepi-display", dir+"/homepi-display", displayconfig.DefaultDataDir, dir).Replace(homeImageScript)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	run := func(digest string, pixels []byte) (string, error) {
 		cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
-		cmd.Stdin = bytes.NewReader(append(fmt.Appendf(nil, "%x\n%s\n", binding, digest), pixels...))
+		cmd.Stdin = bytes.NewReader(append(fmt.Appendf(nil, "%s\n%s\n", nonce, digest), pixels...))
 		out, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out)), err
+		return strings.TrimSpace(strings.TrimPrefix(string(out), proof+"\n")), err
 	}
 	pixels := bytes.Repeat([]byte{0, 10, 240, 255}, displayconfig.HomeImageSize/4)
 	digest := fmt.Sprintf("%x", sha256.Sum256(pixels))
-	if out, err := run(digest, pixels); err != nil || out != "applied" {
-		t.Fatalf("install: %q %v", out, err)
+	// Drive a real half-duplex exchange: wait for the script's challenge
+	// response before sending any pixels and closing stdin.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", script)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	err = exchangeHomeImage(stdin, stdout, nonce, func(received string) ([]byte, error) {
+		if received != proof {
+			return nil, errors.New("incorrect live credential proof")
+		}
+		return append([]byte(digest+"\n"), pixels...), nil
+	})
+	stdin.Close()
+	if waitErr := cmd.Wait(); waitErr != nil || err != nil {
+		t.Fatalf("live exchange: %v, process: %v", err, waitErr)
 	}
 	for _, bad := range [][]byte{pixels[:15], append(bytes.Clone(pixels), 1), make([]byte, len(pixels))} {
 		if _, err := run(digest, bad); err == nil {

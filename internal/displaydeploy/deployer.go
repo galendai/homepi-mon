@@ -94,11 +94,18 @@ type Runner interface {
 
 type SSHRunner struct{}
 
-func (SSHRunner) Run(ctx context.Context, host, script string, stdin []byte) ([]byte, error) {
+func sshCommand(ctx context.Context, host, script string) (*exec.Cmd, error) {
 	if !safeHost.MatchString(host) {
 		return nil, errors.New("display deploy: invalid SSH host")
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, script)
+	return exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, script), nil
+}
+
+func (SSHRunner) Run(ctx context.Context, host, script string, stdin []byte) ([]byte, error) {
+	cmd, err := sshCommand(ctx, host, script)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -110,26 +117,27 @@ func (SSHRunner) Run(ctx context.Context, host, script string, stdin []byte) ([]
 }
 
 type Manager struct {
-	mu            sync.Mutex
-	configPath    string
-	dataDir       string
-	store         secretstore.Store
-	runner        Runner
-	now           func() time.Time
-	candidate     *Profile
-	testedHash    string
-	testedFile    string
-	testedPayload [sha256.Size]byte
+	mu             sync.Mutex
+	configPath     string
+	dataDir        string
+	revocationPath string
+	store          secretstore.Store
+	runner         Runner
+	now            func() time.Time
+	candidate      *Profile
+	testedHash     string
+	testedFile     string
+	testedPayload  [sha256.Size]byte
 }
 
-func New(configPath, dataDir string, store secretstore.Store, runner Runner) (*Manager, error) {
-	if configPath == "" || dataDir == "" || store == nil {
-		return nil, errors.New("display deploy: config path, data dir and secret store are required")
+func New(configPath, dataDir string, store secretstore.Store, runner Runner, revocationPath string) (*Manager, error) {
+	if configPath == "" || dataDir == "" || store == nil || revocationPath == "" {
+		return nil, errors.New("display deploy: config path, data dir, secret store and revocation path are required")
 	}
 	if runner == nil {
 		runner = SSHRunner{}
 	}
-	return &Manager{configPath: configPath, dataDir: dataDir, store: store, runner: runner, now: time.Now}, nil
+	return &Manager{configPath: configPath, dataDir: dataDir, store: store, runner: runner, revocationPath: revocationPath, now: time.Now}, nil
 }
 
 func (m *Manager) State(ctx context.Context) (State, error) {

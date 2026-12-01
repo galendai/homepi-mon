@@ -8,9 +8,8 @@ binary=/usr/local/bin/homepi-display
 # Serialize with other image writes and the existing environment deployment.
 exec 9</etc/homepi-display
 flock -x -w 10 9
-IFS= read -r expected <&3
-IFS= read -r digest <&3
-[[ $expected =~ ^[a-f0-9]{64}$ && ( $digest == default || $digest =~ ^[a-f0-9]{64}$ ) ]]
+IFS= read -r nonce <&3
+[[ $nonce =~ ^[a-f0-9]{64}$ ]]
 
 pid=$(systemctl show "$unit" -p MainPID --value)
 [[ $pid =~ ^[1-9][0-9]*$ ]]
@@ -21,10 +20,11 @@ if [[ ! /proc/$pid/exe -ef "$binary" ]] ||
 fi
 
 # Apply the kiosk's Go flag precedence to its NUL-delimited process data.
-# Only the device ID, Node URL and data directory participate in this check.
-device= url= data=
+# A nonempty environment token overrides the command-line token.
+device= url= data= env_token= flag_token=
 while IFS= read -r -d '' entry; do
   case "$entry" in
+    HOMEPI_DEVICE_TOKEN=*) env_token=${entry#*=} ;;
     HOMEPI_DEVICE_ID=*) device=${entry#*=} ;;
     HOMEPI_NODE_URL=*) url=${entry#*=} ;;
     HOMEPI_DISPLAY_DATA_DIR=*) data=${entry#*=} ;;
@@ -42,6 +42,7 @@ while IFS= read -r -d '' arg <&4; do
     pages|page-only|home-only|page-order|page-dwell-seconds|style|token|node-id|node-cert-pin|device-id|node-url|data-dir)
       if [[ $arg == *=* ]]; then value=${arg#*=}; else IFS= read -r -d '' value <&4; fi
       case "$name" in
+        token) flag_token=$value ;;
         device-id) device=$value ;;
         node-url) url=$value ;;
         data-dir) data=$value ;;
@@ -50,11 +51,15 @@ while IFS= read -r -d '' arg <&4; do
   esac
 done
 exec 4<&-
-actual=$(printf '%s\n%s' "$device" "$url" | sha256sum | cut -d' ' -f1)
-if [[ $actual != "$expected" || $data != "$dir" || $pid != "$(systemctl show "$unit" -p MainPID --value)" ]]; then
+token=${env_token:-$flag_token}
+if [[ -z $token || $data != "$dir" || $pid != "$(systemctl show "$unit" -p MainPID --value)" ]]; then
   echo target_changed
   exit 0
 fi
+# Bash's builtin printf keeps the credential out of process arguments.
+printf '%s\0%s\0%s\0%s' "$nonce" "$device" "$url" "$token" | sha256sum | cut -d' ' -f1
+IFS= read -r digest <&3
+[[ $digest == default || $digest =~ ^[a-f0-9]{64}$ ]]
 
 # Write inside the kiosk-owned directory as the kiosk user. All destinations
 # are fixed, and a truncated SSH stream cannot replace the last valid image.
@@ -72,7 +77,9 @@ runuser -u homepi-display -- sh -eu -c '
     [ -f "$image" ]
     [ "$(stat -c %u:%g:%a "$image")" = "$owner:600" ]
   fi
+  same_process() { [ "$1" = "$(systemctl show homepi-display.service -p MainPID --value)" ]; }
   if [ "$1" = default ]; then
+    same_process "$2"
     rm -f -- "$image"
   else
     umask 077
@@ -83,8 +90,9 @@ runuser -u homepi-display -- sh -eu -c '
     [ "$(wc -c < "$temp")" -eq 8192 ]
     actual=$(sha256sum "$temp")
     [ "${actual%% *}" = "$1" ]
+    same_process "$2"
     mv -fT -- "$temp" "$image"
   fi
-' home-image "$digest" <&3
+' home-image "$digest" "$pid" <&3
 echo applied
 HOMEPI_HOME_IMAGE

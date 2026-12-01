@@ -11,7 +11,7 @@
 ## 接口与设备行为
 
 - 在本地 Web Admin 增加 `PUT /api/display/home-image` 和 `DELETE /api/display/home-image`。PUT 只接收 8192 字节小端 RGB565 像素，沿用同源、CSRF 和请求体上限。原始文件名、照片元数据和原图留在浏览器。
-- `internal/displaydeploy` 从已保存的 profile 解析目标，在提交时核对用户看到的设备与版本。固定 SSH 操作验证运行中的图形版 Display 支持自定义图，然后将像素经 stdin 写入同目录临时文件，校验长度和摘要后原子替换 `/var/lib/homepi-display/home-image.rgb565`。恢复默认只移除该固定素材。复用现有 SSH 信任配置，旧版本的轮播能力探测仍可用。
+- `internal/displaydeploy` 从已保存的 profile 解析目标，在提交时核对用户看到的设备与版本。配对凭据变更使预览失效。固定 SSH 操作先核对运行中的图形版 Display 支持自定义图，并验证设备仍持有当前有效的配对凭据。身份核实后，同一 SSH 会话才从 stdin 接收像素并写入同目录临时文件，校验长度和摘要后原子替换 `/var/lib/homepi-display/home-image.rgb565`。恢复默认只移除该固定素材。复用现有 SSH 信任配置，旧版本的轮播能力探测仍可用。
 - GUI 在 HOME 绘制周期检测素材变化，图片变化可单独触发重绘。读到完整像素后才切换画布；文件缺失时使用内置图。素材传输只在用户应用时发生，设备快照和远控协议沿用当前格式。
 
 ## 实现与验收

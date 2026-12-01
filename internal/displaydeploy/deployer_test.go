@@ -252,7 +252,7 @@ func newTestManager(t *testing.T) (*Manager, *testRunner, string) {
 		t.Fatal(err)
 	}
 	runner := &testRunner{env: displayconfig.Environment{Style: "ascii"}}
-	m, err := New(configPath, dataDir, &testStore{values: map[string]string{"keyring:device:pi-kiosk": "device-secret"}}, runner)
+	m, err := New(configPath, dataDir, &testStore{values: map[string]string{"keyring:device:pi-kiosk": "device-secret"}}, runner, filepath.Join(dataDir, "revoked.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestApplyCustomModeAcrossDisplayVersions(t *testing.T) {
 	if err != nil || result.Status != "applied" || !slices.Contains(result.Steps, "startup_confirmed") || result.Remote.Startup.PageSubset != "API,HOME,OPENCLASH" {
 		t.Fatalf("apply=%+v err=%v", result, err)
 	}
-	restored, err := New(m.configPath, dir, m.store, r)
+	restored, err := New(m.configPath, dir, m.store, r, m.revocationPath)
 	if err != nil {
 		t.Fatal(err)
 	}
