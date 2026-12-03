@@ -48,8 +48,12 @@ var quotaBuckets = map[string]struct {
 // buckets may carry other fields with other shapes, so subscription-specific
 // fields are decoded only after the ID is known.
 type bucketHead struct {
-	ID       string `json:"id"`
-	Disabled bool   `json:"disabled"`
+	ID string `json:"id"`
+}
+
+// bucketFlags is validated only for recognised subscription buckets.
+type bucketFlags struct {
+	Disabled bool `json:"disabled"`
 }
 
 // usageBucket is the bounded projection of one active subscription bucket.
@@ -98,7 +102,11 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "duplicate Antigravity quota bucket")
 			}
 			seen[head.ID] = true
-			if head.Disabled {
+			var flags bucketFlags
+			if json.Unmarshal(raw, &flags) != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota bucket")
+			}
+			if flags.Disabled {
 				continue
 			}
 			var b usageBucket

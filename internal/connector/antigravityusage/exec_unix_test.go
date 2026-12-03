@@ -184,6 +184,8 @@ func TestExecuteUsageTimeoutKillsProcessGroup(t *testing.T) {
 }
 
 func TestExecuteUsageDeadlineKillsHelperHoldingOutput(t *testing.T) {
+	// Keep the drain timer well past the deadline so only the context can fire.
+	setDrainTimeout(t, 10*time.Second)
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	script := filepath.Join(dir, "fake-agy")
@@ -201,6 +203,43 @@ func TestExecuteUsageDeadlineKillsHelperHoldingOutput(t *testing.T) {
 		t.Fatalf("cleanup took %v", elapsed)
 	}
 	waitProcessGone(t, waitPID(t, pidFile))
+}
+
+// TestExecuteUsageKillsHelperAfterDrainTimeout covers the case where the CLI
+// exits on its own but a helper keeps stdout open. The drain timeout closes the
+// pipes without signalling the helper, so the connector must reclaim the group
+// for both a successful and a failed CLI exit.
+func TestExecuteUsageKillsHelperAfterDrainTimeout(t *testing.T) {
+	for _, tc := range []struct{ name, exit string }{
+		{"success", "exit 0"},
+		{"failure", "exit 3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setDrainTimeout(t, 150*time.Millisecond)
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "child.pid")
+			script := filepath.Join(dir, "fake-agy")
+			fakeCLI(t, script, "sleep 30 &\necho \"$!\" > '"+pidFile+"'\n"+tc.exit, 0o700)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			started := time.Now()
+			if _, err := executeUsage(ctx, script); connector.Classify(err) != protocol.ErrNetwork {
+				t.Fatalf("draining CLI = %v", err)
+			}
+			if elapsed := time.Since(started); elapsed > 5*time.Second {
+				t.Fatalf("drain cleanup took %v", elapsed)
+			}
+			waitProcessGone(t, waitPID(t, pidFile))
+		})
+	}
+}
+
+func setDrainTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	previous := drainTimeout
+	drainTimeout = d
+	t.Cleanup(func() { drainTimeout = previous })
 }
 
 func waitPID(t *testing.T, path string) int {

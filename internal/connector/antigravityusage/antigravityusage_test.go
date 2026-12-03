@@ -20,6 +20,7 @@ var observed = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 const usageJSON = `{"conversation_id":"discard-me","status":"SUCCESS","command":{"name":"usage","data":{"groups":[
 	{"name":"Gemini Models","buckets":[
 		{"id":"g1-credits","remaining_amount":500,"reset_time":123},
+		{"id":"unknown-flags","remaining_amount":5,"disabled":1},
 		{"id":"unknown-credits","remaining_amount":5,"reset_time":{"seconds":5}},
 		{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.2555,"reset_time":"2026-01-01T02:00:00Z"},
 		{"id":"gemini-5h","window":"5h","remaining_fraction":0.2555,"reset_time":"2026-01-01T01:00:00Z"}]},
@@ -93,6 +94,8 @@ func TestUsageJSONRejectsInvalidEnvelopes(t *testing.T) {
 		{"invalid reset", bucketJSON(`0.5`, `"bad"`)},
 		{"numeric reset on subscription bucket", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
 			{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":123}]}]}}}`},
+		{"numeric disabled on subscription bucket", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
+			{"id":"gemini-5h","remaining_fraction":0.5,"disabled":1,"reset_time":"2026-01-01T01:00:00Z"}]}]}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseUsage([]byte(tc.raw), observed)

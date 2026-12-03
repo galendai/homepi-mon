@@ -21,6 +21,13 @@ import (
 // or logs the raw response, so nothing larger than this is ever in memory.
 const maxCLIOutput = 1 << 20
 
+// accessExecute is X_OK. syscall does not export it on every platform.
+const accessExecute = 0x1
+
+// drainTimeout bounds how long a finished CLI may keep its output pipes open
+// through an inherited child. Tests shorten it; the daemon never changes it.
+var drainTimeout = 2 * time.Second
+
 // runUsage performs the fixed read-only query `agy usage --json`. The CLI is
 // never given a prompt, so it does not start a conversation or consume quota.
 func runUsage(ctx context.Context) ([]byte, error) {
@@ -56,7 +63,7 @@ func lookupBinaryIn(candidates []string) (string, error) {
 		if err != nil {
 			continue
 		}
-		if !binaryAllowed(info) {
+		if !binaryAllowed(resolved, info) {
 			unsafe = true
 			continue
 		}
@@ -84,28 +91,19 @@ func binaryCandidates() []string {
 // binaryAllowed rejects anything a different local user could replace: the
 // binary must be a regular file owned by the service user or root, executable
 // by that user, and not group- or world-writable.
-func binaryAllowed(info os.FileInfo) bool {
+func binaryAllowed(path string, info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
 		return false
 	}
-	return trustedOwner(stat.Uid) && executableBy(info, stat.Uid)
+	// access(2) evaluates owner/group/other classes for the service user, so a
+	// root-owned 0750 file is accepted exactly when the user is in its group.
+	return trustedOwner(stat.Uid) && syscall.Access(path, accessExecute) == nil
 }
 
 // trustedOwner reports whether uid may own the executed binary.
 func trustedOwner(uid uint32) bool {
 	return uid == 0 || uid == uint32(os.Getuid())
-}
-
-// executableBy reports whether the file grants execute permission to the
-// service user. Checking any execute bit is not enough: an owned file without
-// the owner bit cannot run and must not mask a runnable fallback.
-func executableBy(info os.FileInfo, uid uint32) bool {
-	perm := info.Mode().Perm()
-	if uid == uint32(os.Getuid()) {
-		return perm&0o100 != 0
-	}
-	return perm&0o001 != 0
 }
 
 // executeUsage runs `bin usage --json` in its own process group. agy starts an
@@ -125,7 +123,7 @@ func executeUsage(ctx context.Context, bin string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	cmd.Env = cliEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 2 * time.Second
+	cmd.WaitDelay = drainTimeout
 
 	if err := cmd.Start(); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -155,6 +153,10 @@ func executeUsage(ctx context.Context, bin string) ([]byte, error) {
 		return nil, ctxError(ctxErr)
 	}
 	if err != nil {
+		// The drain timeout closes the pipes but does not signal the CLI's
+		// children, and a failed run may also leave helpers behind. The leader
+		// is already reaped, so reclaim whatever remains in its group.
+		killGroup(cmd)
 		return nil, classifyUsageError(ctx, stdout.buf.Bytes(), stderr.buf.Bytes(), err)
 	}
 	return stdout.buf.Bytes(), nil
