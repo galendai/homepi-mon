@@ -15,10 +15,12 @@ import (
 var observed = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // usageJSON mirrors an `agy 1.5.22+` response with a disabled bucket that
-// omits reset_time, an AI-credit bucket and an unknown bucket.
+// omits reset_time, AI-credit buckets whose fields have their own shapes, and
+// an unknown bucket.
 const usageJSON = `{"conversation_id":"discard-me","status":"SUCCESS","command":{"name":"usage","data":{"groups":[
 	{"name":"Gemini Models","buckets":[
-		{"id":"g1-credits","remaining_amount":500},
+		{"id":"g1-credits","remaining_amount":500,"reset_time":123},
+		{"id":"unknown-credits","remaining_amount":5,"reset_time":{"seconds":5}},
 		{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.2555,"reset_time":"2026-01-01T02:00:00Z"},
 		{"id":"gemini-5h","window":"5h","remaining_fraction":0.2555,"reset_time":"2026-01-01T01:00:00Z"}]},
 	{"name":"Claude and GPT models","buckets":[
@@ -89,6 +91,8 @@ func TestUsageJSONRejectsInvalidEnvelopes(t *testing.T) {
 		{"huge exponent", bucketJSON(`1e-999999999`, `"2026-01-01T01:00:00Z"`)},
 		{"missing reset", bucketJSON(`0.5`, ``)},
 		{"invalid reset", bucketJSON(`0.5`, `"bad"`)},
+		{"numeric reset on subscription bucket", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
+			{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":123}]}]}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parseUsage([]byte(tc.raw), observed)

@@ -214,12 +214,18 @@ func TestAntigravityUsagePolicyNeverRetriesFasterThanInterval(t *testing.T) {
 			t.Fatalf("interval %v policy = %+v", tc.interval, policy)
 		}
 		for _, class := range []protocol.ErrorClass{protocol.ErrNetwork, protocol.ErrTimeout, protocol.ErrRateLimited} {
-			if got := policy.Delay(class, 1, 0); got < tc.interval {
-				t.Fatalf("%v first delay = %v, want >= %v", class, got, tc.interval)
+			// Jitter at its negative extreme must not schedule below the interval.
+			for _, random := range []float64{0, 0.5, 0.999} {
+				if got := policy.NextDelay(class, 1, 0, random); got < tc.interval {
+					t.Fatalf("%v NextDelay(random=%v) = %v, want >= %v", class, random, got, tc.interval)
+				}
 			}
-			if got := policy.Delay(class, 20, 0); got != tc.wantMaxBackoff {
+			if got := policy.NextDelay(class, 20, 0, 0.5); got != tc.wantMaxBackoff {
 				t.Fatalf("%v capped delay = %v, want %v", class, got, tc.wantMaxBackoff)
 			}
+		}
+		if got := policy.NextDelay(protocol.ErrAuth, 1, 0, 0); got < 15*time.Minute {
+			t.Fatalf("auth delay = %v, want >= 15m", got)
 		}
 	}
 

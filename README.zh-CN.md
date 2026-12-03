@@ -395,7 +395,7 @@ homepi-node provider add \
 
 连接器只读 `~/.grok/auth.json`，主动请求官方 CLI 使用的 billing credits 端点。响应包含 `creditUsagePercent` 时显示每周剩余百分比；Unified Billing 省略该字段且 weekly 周期覆盖采集时刻时，HomePi 按官方 CLI 的零用量语义显示 100% 剩余与真实重置时间。显式 `null` 仍显示 `N/A`；省略百分比且周期已过期或尚未开始时返回 schema 错误。连接器不会启动 Grok、刷新 Token 或修改认证文件。只有官方 CLI 使用其他本地路径时才需要通过 `-auth-file` 指定路径；也可以使用经过校验的 `custom` 区域兼容代理。
 
-在节点主机安装 `agy` 1.5.22 或更新版本，并以运行 `homepi-node` 的系统用户执行一次完成登录。无需配置状态行钩子：节点每个采集周期主动执行固定只读查询 `agy usage --json`，只保留标准化后的剩余百分比和重置时间，不读取、刷新或写回 `~/.gemini` 凭据，也不保存或记录原始输出。服务的 `PATH` 找不到 CLI 时，节点还会尝试 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`；解析符号链接后的二进制必须由服务用户或 `root` 持有，且不可被组或其他用户写入。[Antigravity CLI usage 命令](https://antigravity.google/docs/cli/commands/usage)
+在节点主机安装 `agy` 1.5.22 或更新版本，并以运行 `homepi-node` 的系统用户执行一次完成登录。无需配置状态行钩子：节点每个采集周期主动执行固定只读查询 `agy usage --json`，只保留标准化后的剩余百分比和重置时间，不读取、刷新或写回 `~/.gemini` 凭据，也不保存或记录原始输出。服务的 `PATH` 找不到 CLI 时，节点还会尝试 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`；解析符号链接后的二进制必须由服务用户或 `root` 持有、对服务用户可执行，且不可被组或其他用户写入。[Antigravity CLI usage 命令](https://antigravity.google/docs/cli/commands/usage)
 
 添加 Provider 并测试首次采集。节点默认每 5 分钟采集一次，有效期为 20 分钟；瞬时失败的重试间隔不会短于采集间隔。
 

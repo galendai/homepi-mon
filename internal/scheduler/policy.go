@@ -130,9 +130,16 @@ func (p Policy) Jitter(d time.Duration, random float64) time.Duration {
 // NextDelay returns the fully jittered wait while preserving Retry-After as a
 // hard lower bound. An upstream rate-limit window may be lengthened by jitter
 // but must never be shortened.
+//
+// Jitter may only lengthen a documented minimum. Applying it after the floor
+// would otherwise schedule an auth retry at 13m30s or a transient retry below
+// the configured interval.
 func (p Policy) NextDelay(class protocol.ErrorClass, failures int,
 	retryAfterSeconds int, random float64) time.Duration {
 	delay := p.Jitter(p.Delay(class, failures, retryAfterSeconds), random)
+	if floor := p.floor(class); delay < floor {
+		delay = floor
+	}
 	if retryAfterSeconds > 0 {
 		floor := time.Duration(retryAfterSeconds) * time.Second
 		if delay < floor {
@@ -140,6 +147,22 @@ func (p Policy) NextDelay(class protocol.ErrorClass, failures int,
 		}
 	}
 	return delay
+}
+
+// floor is the minimum wait NextDelay may return for class after jitter.
+func (p Policy) floor(class protocol.ErrorClass) time.Duration {
+	switch class {
+	case protocol.ErrNone:
+		return p.Interval
+	case protocol.ErrAuth:
+		return p.AuthBackoff
+	case protocol.ErrUnsupported, protocol.ErrInvalidConfig:
+		return p.UnsupportedBackoff
+	case protocol.ErrSchemaChanged:
+		return p.MaxBackoff
+	default:
+		return p.MinBackoff
+	}
 }
 
 // StartupJitter returns the initial delay before a connector's first run,

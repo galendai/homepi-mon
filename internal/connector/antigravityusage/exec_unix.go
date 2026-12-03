@@ -82,19 +82,30 @@ func binaryCandidates() []string {
 }
 
 // binaryAllowed rejects anything a different local user could replace: the
-// binary must be a regular executable owned by the service user or root and
-// must not be group- or world-writable.
+// binary must be a regular file owned by the service user or root, executable
+// by that user, and not group- or world-writable.
 func binaryAllowed(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
+	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
 		return false
 	}
-	return trustedOwner(stat.Uid)
+	return trustedOwner(stat.Uid) && executableBy(info, stat.Uid)
 }
 
 // trustedOwner reports whether uid may own the executed binary.
 func trustedOwner(uid uint32) bool {
 	return uid == 0 || uid == uint32(os.Getuid())
+}
+
+// executableBy reports whether the file grants execute permission to the
+// service user. Checking any execute bit is not enough: an owned file without
+// the owner bit cannot run and must not mask a runnable fallback.
+func executableBy(info os.FileInfo, uid uint32) bool {
+	perm := info.Mode().Perm()
+	if uid == uint32(os.Getuid()) {
+		return perm&0o100 != 0
+	}
+	return perm&0o001 != 0
 }
 
 // executeUsage runs `bin usage --json` in its own process group. agy starts an
@@ -104,7 +115,7 @@ func executeUsage(ctx context.Context, bin string) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, "usage", "--json")
+	cmd := exec.Command(bin, "usage", "--json")
 	var stdout, stderr cappedBuffer
 	stdout.max, stderr.max = maxCLIOutput, maxCLIOutput
 	// A runaway CLI is stopped as soon as either cap trips.
@@ -115,24 +126,56 @@ func executeUsage(ctx context.Context, bin string) ([]byte, error) {
 	cmd.Env = cliEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-		return nil
-	}
 
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxError(ctxErr)
+		}
+		return nil, connector.Errorf(protocol.ErrNetwork, "cannot start the Antigravity CLI")
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		// The deadline or a cap fired while the CLI was running. Kill the
+		// group: agy's helpers inherit stdout, and a surviving child would
+		// keep the output pipe open past the deadline.
+		killGroup(cmd)
+		err = <-done
+	}
 	if stdout.overflow || stderr.overflow {
 		return nil, connector.Errorf(protocol.ErrSchemaChanged, "Antigravity CLI output exceeded the 1 MiB limit")
+	}
+	// The CLI may exit successfully before the deadline while a helper keeps
+	// the pipes open; finishing after the deadline is still a timeout.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxError(ctxErr)
 	}
 	if err != nil {
 		return nil, classifyUsageError(ctx, stdout.buf.Bytes(), stderr.buf.Bytes(), err)
 	}
 	return stdout.buf.Bytes(), nil
+}
+
+// killGroup terminates every process in the CLI's process group.
+func killGroup(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		_ = cmd.Process.Kill()
+	}
+}
+
+// ctxError maps an expired context to the connector's timeout class.
+func ctxError(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return connector.Errorf(protocol.ErrTimeout, "Antigravity CLI usage timed out")
+	}
+	return err
 }
 
 // cliEnv keeps the daemon's environment but forces a non-interactive,
@@ -198,10 +241,7 @@ var (
 // this function.
 func classifyUsageError(ctx context.Context, stdout, stderr []byte, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			return connector.Errorf(protocol.ErrTimeout, "Antigravity CLI usage timed out")
-		}
-		return ctxErr
+		return ctxError(ctxErr)
 	}
 	text := strings.ToLower(string(stderr) + "\n" + string(stdout))
 	switch {

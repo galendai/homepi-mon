@@ -44,12 +44,16 @@ var quotaBuckets = map[string]struct {
 	"3p-weekly":     {poolClaude, protocol.WindowWeekly},
 }
 
-// usageBucket is the bounded projection of one `agy usage --json` bucket.
-// Disabled buckets may omit reset_time, so the fraction and reset stay raw
-// until the bucket is known to be active.
+// bucketHead is the only part common to every bucket. Credit and unknown
+// buckets may carry other fields with other shapes, so subscription-specific
+// fields are decoded only after the ID is known.
+type bucketHead struct {
+	ID       string `json:"id"`
+	Disabled bool   `json:"disabled"`
+}
+
+// usageBucket is the bounded projection of one active subscription bucket.
 type usageBucket struct {
-	ID        string          `json:"id"`
-	Disabled  bool            `json:"disabled"`
 	Remaining json.RawMessage `json:"remaining_fraction"`
 	Reset     string          `json:"reset_time"`
 }
@@ -63,7 +67,7 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 			Name string `json:"name"`
 			Data struct {
 				Groups []struct {
-					Buckets []usageBucket `json:"buckets"`
+					Buckets []json.RawMessage `json:"buckets"`
 				} `json:"groups"`
 			} `json:"data"`
 		} `json:"command"`
@@ -79,19 +83,27 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 	seen := make(map[string]bool, len(quotaBuckets))
 	active := 0
 	for _, group := range doc.Command.Data.Groups {
-		for _, b := range group.Buckets {
-			spec, known := quotaBuckets[b.ID]
+		for _, raw := range group.Buckets {
+			var head bucketHead
+			if json.Unmarshal(raw, &head) != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity usage bucket")
+			}
+			spec, known := quotaBuckets[head.ID]
 			if !known {
 				continue
 			}
 			// A repeated subscription bucket means the CLI changed its
 			// grouping, so the two-pool contract can no longer be trusted.
-			if seen[b.ID] {
+			if seen[head.ID] {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "duplicate Antigravity quota bucket")
 			}
-			seen[b.ID] = true
-			if b.Disabled {
+			seen[head.ID] = true
+			if head.Disabled {
 				continue
+			}
+			var b usageBucket
+			if json.Unmarshal(raw, &b) != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota bucket")
 			}
 			reset, err := time.Parse(time.RFC3339Nano, b.Reset)
 			fraction, ok := remainingFraction(b.Remaining)

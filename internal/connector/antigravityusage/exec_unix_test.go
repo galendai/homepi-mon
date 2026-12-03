@@ -53,7 +53,8 @@ func TestLookupBinaryRejectsUnsafeFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agy")
 
-	for _, mode := range []os.FileMode{0o600, 0o777, 0o770} {
+	// 0o601 passes a "some execute bit" test but the owner cannot run it.
+	for _, mode := range []os.FileMode{0o600, 0o601, 0o777, 0o770} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
@@ -179,22 +180,51 @@ func TestExecuteUsageTimeoutKillsProcessGroup(t *testing.T) {
 		t.Fatalf("cancellation took %v", elapsed)
 	}
 
-	var pid int
-	deadline := time.Now().Add(3 * time.Second)
-	for pid == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the CLI never reported its child process")
-		}
-		if raw, err := os.ReadFile(pidFile); err == nil {
-			if parsed, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil {
-				pid = parsed
+	waitProcessGone(t, waitPID(t, pidFile))
+}
+
+func TestExecuteUsageDeadlineKillsHelperHoldingOutput(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	script := filepath.Join(dir, "fake-agy")
+	// The CLI exits immediately while its helper inherits stdout and keeps the
+	// pipe open: os/exec alone would only reach WaitDelay after the deadline.
+	fakeCLI(t, script, "sleep 30 &\necho \"$!\" > '"+pidFile+"'\nexit 0", 0o700)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	started := time.Now()
+	if _, err := executeUsage(ctx, script); connector.Classify(err) != protocol.ErrTimeout {
+		t.Fatalf("deadline with a lingering helper = %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("cleanup took %v", elapsed)
+	}
+	waitProcessGone(t, waitPID(t, pidFile))
+}
+
+func waitPID(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if raw, err := os.ReadFile(path); err == nil {
+			if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil {
+				return pid
 			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("process ID file %s never appeared", path)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func waitProcessGone(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
 	for syscall.Kill(pid, 0) == nil {
 		if time.Now().After(deadline) {
-			t.Fatalf("child process %d survived cancellation", pid)
+			t.Fatalf("process %d survived cancellation", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
