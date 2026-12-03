@@ -1,13 +1,9 @@
-// Package antigravityusage reads quota observations exported by the official
-// Antigravity CLI status line on the node host.
+// Package antigravityusage collects the official Antigravity CLI's two
+// subscription quota pools with the fixed read-only query `agy usage --json`.
 package antigravityusage
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/galendai/homepi-mon/internal/config"
@@ -34,9 +30,10 @@ func init() {
 
 type usageConnector struct {
 	spec config.ProviderConfig
-	mu   sync.Mutex
-	file os.FileInfo
-	last *protocol.MetricSnapshot
+	// run and now are injected by tests so Collect never needs a real process
+	// or wall clock.
+	run func(context.Context) ([]byte, error)
+	now func() time.Time
 }
 
 func (c *usageConnector) ID() string       { return c.spec.ID }
@@ -49,58 +46,30 @@ func (c *usageConnector) ValidateConfig() error {
 	return nil
 }
 
+// Collect queries the CLI on every cycle and stamps the reading with the node
+// clock, so a running desktop app or IDE is irrelevant to freshness.
 func (c *usageConnector) Collect(ctx context.Context) ([]protocol.ProviderMetric, error) {
 	if err := c.ValidateConfig(); err != nil {
 		return nil, err
 	}
-	dir, err := cacheDir()
+	run := c.run
+	if run == nil {
+		run = runUsage
+	}
+	raw, err := run(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return c.collect(ctx, dir, time.Now)
-}
-
-func (c *usageConnector) collect(ctx context.Context, dir string, clock func() time.Time) ([]protocol.ProviderMetric, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	now := c.now
+	if now == nil {
+		now = time.Now
+	}
+	obs, err := parseUsage(raw, now().UTC())
+	if err != nil {
 		return nil, err
 	}
-	if err := checkDir(dir); err != nil {
-		return nil, quotaFileError(err)
-	}
-	path := filepath.Join(dir, cacheName)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, quotaFileError(err)
-	}
-	interval, _ := c.spec.IntervalDuration()
 	stale, _ := c.spec.StaleAfterDuration()
-	if c.last != nil && !connector.IsForceRefresh(ctx) && os.SameFile(info, c.file) &&
-		info.Mode() == c.file.Mode() && info.Size() == c.file.Size() && info.ModTime().Equal(c.file.ModTime()) {
-		age := clock().Sub(c.last.GeneratedAt)
-		// Reserve the next interval plus a 20% scheduling margin before expiry.
-		if age >= 0 && age < 15*time.Minute && age+interval/5 < stale-interval {
-			return c.last.Clone().Metrics, nil
-		}
-	}
-
-	obs, info, err := readObservation(path)
-	if err != nil {
-		return nil, quotaFileError(err)
-	}
-	now := clock()
-	if obs.ObservedAt.After(now) {
-		return nil, connector.Errorf(protocol.ErrSchemaChanged, "Antigravity quota observation is in the future")
-	}
-	status := protocol.StatusOK
-	if now.Sub(obs.ObservedAt) > stale {
-		if connector.IsForceRefresh(ctx) {
-			return nil, connector.Errorf(protocol.ErrNetwork, "Antigravity quota reading is stale; open /usage in the CLI on the node")
-		}
-		status = protocol.StatusStale
-	}
-	snapshot := &protocol.MetricSnapshot{GeneratedAt: obs.ObservedAt}
+	metrics := make([]protocol.ProviderMetric, 0, 2)
 	for _, pool := range []struct {
 		id, name string
 		order    int
@@ -111,26 +80,14 @@ func (c *usageConnector) collect(ctx context.Context, dir string, clock func() t
 			continue
 		}
 		limit := decimal.New(100, 0)
-		snapshot.Metrics = append(snapshot.Metrics, protocol.ProviderMetric{
+		metrics = append(metrics, protocol.ProviderMetric{
 			ID: c.spec.ID + "." + pool.id, Provider: c.Provider(), AccountLabel: c.spec.AccountLabel,
 			DisplayName: pool.name, Order: pool.order, Group: "coding",
 			MetricKind: protocol.KindQuota, Value: q.Percent, Limit: &limit, Unit: "percent",
 			Window: q.Window, ResetsAt: &q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
 			Precision: protocol.PrecisionVerified, SourceKind: protocol.SourceOfficialCLI,
-			Status: status, Derived: []string{"percent"},
+			Status: protocol.StatusOK, Derived: []string{"percent"},
 		})
 	}
-	c.file, c.last = info, snapshot
-	return snapshot.Clone().Metrics, nil
-}
-
-func quotaFileError(err error) error {
-	if errors.Is(err, os.ErrNotExist) {
-		return connector.Errorf(protocol.ErrNetwork, "no Antigravity quota reading; enable the CLI status line on the node")
-	}
-	var classified *connector.Error
-	if errors.As(err, &classified) {
-		return classified
-	}
-	return connector.Errorf(protocol.ErrInvalidConfig, "cannot access the Antigravity quota file")
+	return metrics, nil
 }

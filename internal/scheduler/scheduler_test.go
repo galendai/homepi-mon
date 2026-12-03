@@ -599,3 +599,43 @@ func TestTaskStaleAfterAppliesToHomeLabEntities(t *testing.T) {
 		t.Fatalf("service stale_after = %v, want 45s", got)
 	}
 }
+
+// U-K005: jitter may lengthen a wait but must never undercut a documented
+// floor, or an auth retry could run before 15 minutes and a CLI-backed
+// provider could spawn faster than its configured interval.
+func TestNextDelayNeverUndercutsFloors(t *testing.T) {
+	p := scheduler.DefaultPolicy(5 * time.Minute)
+	p.FastRetries = 0
+	p.MinBackoff = 5 * time.Minute
+	p.MaxBackoff = 30 * time.Minute
+	for _, random := range []float64{0, 0.25, 0.5, 0.75, 0.999} {
+		for _, tc := range []struct {
+			class protocol.ErrorClass
+			want  time.Duration
+		}{
+			{protocol.ErrNone, 5 * time.Minute},
+			{protocol.ErrNetwork, 5 * time.Minute},
+			{protocol.ErrTimeout, 5 * time.Minute},
+			{protocol.ErrRateLimited, 5 * time.Minute},
+			{protocol.ErrAuth, 15 * time.Minute},
+			{protocol.ErrUnsupported, time.Hour},
+			{protocol.ErrInvalidConfig, time.Hour},
+			{protocol.ErrSchemaChanged, 30 * time.Minute},
+		} {
+			if got := p.NextDelay(tc.class, 1, 0, random); got < tc.want {
+				t.Fatalf("%v NextDelay(random=%v) = %v, want >= %v", tc.class, random, got, tc.want)
+			}
+		}
+	}
+	// MaxBackoff caps growth; jitter may still shorten it down to the floor.
+	if got := p.NextDelay(protocol.ErrNetwork, 10, 0, 0.5); got != p.MaxBackoff {
+		t.Fatalf("capped network delay = %v, want %v", got, p.MaxBackoff)
+	}
+	if got := p.NextDelay(protocol.ErrNetwork, 10, 0, 0); got < p.MinBackoff {
+		t.Fatalf("jittered capped delay = %v, want >= %v", got, p.MinBackoff)
+	}
+	defaultPolicy := scheduler.DefaultPolicy(time.Minute)
+	if got := defaultPolicy.NextDelay(protocol.ErrAuth, 1, 0, 0); got < 15*time.Minute {
+		t.Fatalf("default auth delay = %v, want >= 15m", got)
+	}
+}

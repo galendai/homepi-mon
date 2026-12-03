@@ -12,93 +12,133 @@ import (
 	"github.com/galendai/homepi-mon/internal/protocol"
 )
 
-// These are the only fields HomePi persists from a status line event.
+// observation is one reading of the two subscription pools. The CLI's raw
+// response, account identity and descriptions are never retained.
 type observation struct {
-	ObservedAt time.Time `json:"observed_at"`
-	Gemini     *quota    `json:"gemini,omitempty"`
-	Claude     *quota    `json:"claude,omitempty"`
+	ObservedAt time.Time
+	Gemini     *quota
+	Claude     *quota
 }
 
 type quota struct {
-	Percent *decimal.Decimal `json:"percent"`
-	Reset   time.Time        `json:"resets_at"`
-	Window  protocol.Window  `json:"window"`
+	Percent *decimal.Decimal
+	Reset   time.Time
+	Window  protocol.Window
 }
 
-func (q *quota) valid() bool {
-	return q == nil || (q.Percent != nil && q.Percent.Cmp(decimal.Decimal{}) >= 0 &&
-		q.Percent.Cmp(decimal.New(100, 0)) <= 0 && !q.Reset.IsZero() &&
-		(q.Window == protocol.WindowRolling5h || q.Window == protocol.WindowWeekly))
+const (
+	poolGemini = 0
+	poolClaude = 1
+)
+
+// quotaBuckets maps the four recognised bucket IDs to their pool and window.
+// The CLI also reports AI-credit buckets, which stay outside HomePi's quota
+// contract; unknown IDs are ignored rather than guessed.
+var quotaBuckets = map[string]struct {
+	pool   int
+	window protocol.Window
+}{
+	"gemini-5h":     {poolGemini, protocol.WindowRolling5h},
+	"gemini-weekly": {poolGemini, protocol.WindowWeekly},
+	"3p-5h":         {poolClaude, protocol.WindowRolling5h},
+	"3p-weekly":     {poolClaude, protocol.WindowWeekly},
 }
 
-func (q *quota) equal(other *quota) bool {
-	if q == nil || other == nil {
-		return q == other
-	}
-	return q.Percent.Cmp(*other.Percent) == 0 && q.Reset.Equal(other.Reset) && q.Window == other.Window
+// bucketHead is the only part common to every bucket. Credit and unknown
+// buckets may carry other fields with other shapes, so subscription-specific
+// fields are decoded only after the ID is known.
+type bucketHead struct {
+	ID string `json:"id"`
 }
 
-func parseStatusLine(raw []byte, at time.Time) (observation, error) {
-	var event struct {
-		Quota map[string]json.RawMessage `json:"quota"`
-	}
-	if err := json.Unmarshal(raw, &event); err != nil {
-		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity status line JSON")
-	}
-	gemini, err := selectPool(event.Quota, "gemini")
-	if err != nil {
-		return observation{}, err
-	}
-	claude, err := selectPool(event.Quota, "3p")
-	if err != nil {
-		return observation{}, err
-	}
-	return observation{ObservedAt: at.UTC(), Gemini: gemini, Claude: claude}, nil
+// bucketFlags is validated only for recognised subscription buckets.
+type bucketFlags struct {
+	Disabled bool `json:"disabled"`
 }
 
-func selectPool(buckets map[string]json.RawMessage, prefix string) (*quota, error) {
-	var best *quota
-	var minimum *big.Rat
-	for _, period := range []struct {
-		suffix string
-		window protocol.Window
-	}{{"-5h", protocol.WindowRolling5h}, {"-weekly", protocol.WindowWeekly}} {
-		raw, ok := buckets[prefix+period.suffix]
-		if !ok {
-			continue
-		}
-		var b struct {
-			Disabled bool            `json:"disabled"`
-			Fraction json.RawMessage `json:"remaining_fraction"`
-			Reset    string          `json:"reset_time"`
-		}
-		if json.Unmarshal(raw, &b) != nil {
-			return nil, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota bucket")
-		}
-		if b.Disabled {
-			continue
-		}
-		reset, err := time.Parse(time.RFC3339Nano, b.Reset)
-		fraction, ok := remainingFraction(b.Fraction)
-		if err != nil || reset.IsZero() || !ok {
-			return nil, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota fraction or reset time")
-		}
-		if best != nil {
-			cmp := fraction.Cmp(minimum)
-			if cmp > 0 || (cmp == 0 && !reset.Before(best.Reset)) {
+// usageBucket is the bounded projection of one active subscription bucket.
+type usageBucket struct {
+	Remaining json.RawMessage `json:"remaining_fraction"`
+	Reset     string          `json:"reset_time"`
+}
+
+// parseUsage validates the envelope and reduces the buckets to the lowest
+// remaining fraction per pool, preferring the earliest reset time on a tie.
+func parseUsage(raw []byte, at time.Time) (observation, error) {
+	var doc struct {
+		Status  string `json:"status"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []struct {
+					Buckets []json.RawMessage `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity usage JSON")
+	}
+	if doc.Status != "SUCCESS" || doc.Command.Name != "usage" {
+		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "unexpected Antigravity usage envelope")
+	}
+	var best [2]*quota
+	var minimum [2]*big.Rat
+	seen := make(map[string]bool, len(quotaBuckets))
+	active := 0
+	for _, group := range doc.Command.Data.Groups {
+		for _, raw := range group.Buckets {
+			var head bucketHead
+			if json.Unmarshal(raw, &head) != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity usage bucket")
+			}
+			spec, known := quotaBuckets[head.ID]
+			if !known {
 				continue
 			}
+			// A repeated subscription bucket means the CLI changed its
+			// grouping, so the two-pool contract can no longer be trusted.
+			if seen[head.ID] {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "duplicate Antigravity quota bucket")
+			}
+			seen[head.ID] = true
+			var flags bucketFlags
+			if json.Unmarshal(raw, &flags) != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota bucket")
+			}
+			if flags.Disabled {
+				continue
+			}
+			var b usageBucket
+			if json.Unmarshal(raw, &b) != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota bucket")
+			}
+			reset, err := time.Parse(time.RFC3339Nano, b.Reset)
+			fraction, ok := remainingFraction(b.Remaining)
+			if err != nil || reset.IsZero() || !ok {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota fraction or reset time")
+			}
+			active++
+			if best[spec.pool] != nil {
+				cmp := fraction.Cmp(minimum[spec.pool])
+				if cmp > 0 || (cmp == 0 && !reset.Before(best[spec.pool].Reset)) {
+					continue
+				}
+			}
+			// Compare exact fractions and round only when writing HomePi's wire decimal.
+			percent := new(big.Rat).Mul(fraction, big.NewRat(100, 1)).FloatString(decimal.MaxScale)
+			value, err := decimal.Parse(strings.TrimRight(strings.TrimRight(percent, "0"), "."))
+			if err != nil {
+				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota percentage")
+			}
+			best[spec.pool] = &quota{Percent: &value, Reset: reset.UTC(), Window: spec.window}
+			minimum[spec.pool] = fraction
 		}
-		// Compare exact fractions and round only when writing HomePi's wire decimal.
-		percent := new(big.Rat).Mul(fraction, big.NewRat(100, 1)).FloatString(decimal.MaxScale)
-		value, err := decimal.Parse(strings.TrimRight(strings.TrimRight(percent, "0"), "."))
-		if err != nil {
-			return nil, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota percentage")
-		}
-		best = &quota{Percent: &value, Reset: reset.UTC(), Window: period.window}
-		minimum = fraction
 	}
-	return best, nil
+	if active == 0 {
+		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "no active Antigravity subscription quota")
+	}
+	return observation{ObservedAt: at, Gemini: best[poolGemini], Claude: best[poolClaude]}, nil
 }
 
 func remainingFraction(raw json.RawMessage) (*big.Rat, bool) {
