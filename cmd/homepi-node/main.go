@@ -11,8 +11,8 @@ import (
 	"os"
 
 	"github.com/galendai/homepi-mon/internal/buildinfo"
-	"github.com/galendai/homepi-mon/internal/connector/antigravityusage"
 
+	_ "github.com/galendai/homepi-mon/internal/connector/antigravityusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/codexusage"
 	_ "github.com/galendai/homepi-mon/internal/connector/deepseek"
 	_ "github.com/galendai/homepi-mon/internal/connector/grafana"
@@ -58,11 +58,6 @@ func run(args []string) error {
 		return runConfigure(args[1:])
 	case "provider":
 		return runProvider(args[1:])
-	case "antigravity-statusline":
-		if len(args) != 1 {
-			return errors.New("antigravity-statusline takes one status line event on stdin and no arguments")
-		}
-		return antigravityusage.RecordStatusLine(os.Stdin)
 	case "device":
 		return runDevice(args[1:])
 	case "remote":
@@ -92,7 +87,6 @@ Usage:
   %s configure                   start the loopback Web Admin (Phase 2)
   %s provider list|add|edit|test|remove
                                  manage provider credentials
-  %s antigravity-statusline       receive official CLI quota data on stdin
   %s device list|add|revoke      manage paired display devices
   %s remote [flags] ACTION       send an allowlisted display command
   %s install|start|stop|status|uninstall
@@ -103,8 +97,8 @@ See README.md and .vibe/HL-Spec.md for quick-start mock data, provider
 configuration, OS credential storage, local Web Admin, HomeLab dashboard,
 and allowlisted remote display control.
 `, binaryName, buildinfo.Short(),
-		binaryName, binaryName, binaryName,
-		binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName)
+		binaryName, binaryName, binaryName, binaryName, binaryName,
+		binaryName, binaryName, binaryName, binaryName)
 }
 
 // newLogger is shared by every subcommand. Diagnostics always go to

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/galendai/homepi-mon/internal/config"
+	"github.com/galendai/homepi-mon/internal/protocol"
+	"github.com/galendai/homepi-mon/internal/scheduler"
 	"github.com/galendai/homepi-mon/internal/secretstore"
 	"github.com/galendai/homepi-mon/internal/tlsconfig"
 )
@@ -192,4 +194,39 @@ func validCommandConfig() *config.Config {
 	}
 	cfg.ApplyDefaults()
 	return cfg
+}
+
+func TestAntigravityUsagePolicyNeverRetriesFasterThanInterval(t *testing.T) {
+	spec := config.ProviderConfig{ID: "agy-main", Type: "antigravity_usage", AccountLabel: "main",
+		Region: "global", Interval: "5m", StaleAfter: "20m"}
+	for _, tc := range []struct {
+		interval       time.Duration
+		wantMaxBackoff time.Duration
+	}{
+		{5 * time.Minute, 30 * time.Minute},
+		{40 * time.Minute, 80 * time.Minute},
+	} {
+		spec.Interval = tc.interval.String()
+		policy := providerPolicy(spec, tc.interval)
+		if policy.FastRetries != 0 || policy.MinBackoff != tc.interval ||
+			policy.MaxBackoff != tc.wantMaxBackoff || policy.AuthBackoff != 15*time.Minute ||
+			policy.UnsupportedBackoff != time.Hour || policy.JitterFraction != 0.1 {
+			t.Fatalf("interval %v policy = %+v", tc.interval, policy)
+		}
+		for _, class := range []protocol.ErrorClass{protocol.ErrNetwork, protocol.ErrTimeout, protocol.ErrRateLimited} {
+			if got := policy.Delay(class, 1, 0); got < tc.interval {
+				t.Fatalf("%v first delay = %v, want >= %v", class, got, tc.interval)
+			}
+			if got := policy.Delay(class, 20, 0); got != tc.wantMaxBackoff {
+				t.Fatalf("%v capped delay = %v, want %v", class, got, tc.wantMaxBackoff)
+			}
+		}
+	}
+
+	mock := spec
+	mock.Type = "mock"
+	def := scheduler.DefaultPolicy(5 * time.Minute)
+	if got := providerPolicy(mock, 5*time.Minute); got != def {
+		t.Fatalf("mock policy = %+v, want the default %+v", got, def)
+	}
 }

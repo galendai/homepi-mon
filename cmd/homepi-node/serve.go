@@ -461,13 +461,27 @@ func buildSchedulerTasks(cfg *config.Config, secrets secretstore.Store,
 		}
 		tasks = append(tasks, scheduler.Task{
 			Connector:  c,
-			Policy:     scheduler.DefaultPolicy(interval),
+			Policy:     providerPolicy(p, interval),
 			Timeout:    30 * time.Second,
 			Enabled:    p.IsEnabled(),
 			StaleAfter: staleAfter,
 		})
 	}
 	return tasks, nil
+}
+
+// providerPolicy returns the retry policy for one provider. The Antigravity
+// connector spawns the official CLI on every cycle, so a transient or
+// rate-limited failure must never retry faster than its collection interval.
+func providerPolicy(p config.ProviderConfig, interval time.Duration) scheduler.Policy {
+	policy := scheduler.DefaultPolicy(interval)
+	if p.Type != "antigravity_usage" {
+		return policy
+	}
+	policy.FastRetries = 0
+	policy.MinBackoff = interval
+	policy.MaxBackoff = max(30*time.Minute, 2*interval)
+	return policy
 }
 
 // defaultDataDir is the per-user directory the daemon writes generated

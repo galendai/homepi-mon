@@ -179,63 +179,39 @@ func TestProviderAddAntigravity(t *testing.T) {
 	}
 }
 
-func TestAntigravityStatusLineCommandFeedsProviderTest(t *testing.T) {
+func TestAntigravityStatusLineCommandIsGone(t *testing.T) {
+	if err := run([]string{"antigravity-statusline"}); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("antigravity-statusline = %v", err)
+	}
+}
+
+func TestProviderTestCollectsAntigravityFromCLI(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skip("Antigravity status line collection requires macOS or Linux")
+		t.Skip("Antigravity CLI collection requires macOS or Linux")
 	}
 	dir := t.TempDir()
-	t.Setenv("HOMEPI_NODE_DATA_DIR", dir)
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s' '" + `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"buckets":[
+			{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":"2027-01-01T00:00:00Z"},
+			{"id":"3p-weekly","remaining_fraction":0.25,"reset_time":"2027-01-04T00:00:00Z"}]}]}}}` + "'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOMEPI_SECRET_DIR", filepath.Join(dir, "secrets"))
 	path := filepath.Join(dir, "config.json")
 	if err := validCommandConfig().Save(path); err != nil {
 		t.Fatal(err)
 	}
+	args := []string{"provider", "test", "-config", path, "-id", "agy-main"}
 	if err := run([]string{"provider", "add", "-config", path, "-id", "agy-main", "-type", "antigravity_usage", "-account-label", "main"}); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"provider", "test", "-config", path, "-id", "agy-main"}
-	if err := run(args); err == nil {
-		t.Fatal("provider test passed before the first CLI event")
-	}
-	input := `{"quota":{"3p-weekly":{"remaining_fraction":0.42,"reset_time":"2027-01-01T00:00:00Z"}}}`
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	if _, err := w.WriteString(input); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	stdin := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = stdin }()
-	if err := run([]string{"antigravity-statusline"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := run(args); err != nil {
-		t.Fatalf("fresh status line was unavailable: %v", err)
-	}
-	cache := filepath.Join(dir, "antigravity", "quota.json")
-	wire, err := os.ReadFile(cache)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(wire, &fields); err != nil {
-		t.Fatal(err)
-	}
-	fields["observed_at"] = json.RawMessage(`"2000-01-01T00:00:00Z"`)
-	wire, err = json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cache, wire, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := run(args); err == nil || !strings.Contains(err.Error(), "stale") {
-		t.Fatalf("expired status line test = %v", err)
+		t.Fatalf("provider test with a working CLI: %v", err)
 	}
 }

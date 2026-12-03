@@ -7,7 +7,7 @@
 
 ## 1. 系统目标
 
-Phase 1 系统由一台远端主力开发电脑 daemon 和一台 Raspberry Pi 3 Model B+ Kiosk 展示节点组成。`homepi-node` 以当前用户身份运行在 macOS、Windows 或 Linux，仅只读访问第三方 API、系统凭据库和既有 CLI 登录态，再分发脱敏的当前指标快照；登录、登出、Token 刷新和账号切换完全交给官方 CLI。Phase 2 在远端主机增加仅监听 loopback 的 Web Admin，将 Provider、系统凭据引用、服务应用和 Display 部署收敛为可校验、可回滚的配置事务。Phase 3 增加五页自动轮播和 Prometheus、Grafana、Portainer 有界当前摘要。Raspberry Pi 不访问远端文件系统、HomeLab 服务或 Provider 凭据，只负责安全同步、单份最近成功快照、无交互 TUI 展示和受限远程显示命令执行。
+Phase 1 系统由一台远端主力开发电脑 daemon 和一台 Raspberry Pi 3 Model B+ Kiosk 展示节点组成。`homepi-node` 以当前用户身份运行在 macOS、Windows 或 Linux，仅只读访问第三方 API、系统凭据库和既有 CLI 登录态（`antigravity_usage` 额外以固定参数执行本机官方 `agy usage --json` 只读查询），再分发脱敏的当前指标快照；登录、登出、Token 刷新和账号切换完全交给官方 CLI。Phase 2 在远端主机增加仅监听 loopback 的 Web Admin，将 Provider、系统凭据引用、服务应用和 Display 部署收敛为可校验、可回滚的配置事务。Phase 3 增加五页自动轮播和 Prometheus、Grafana、Portainer 有界当前摘要。Raspberry Pi 不访问远端文件系统、HomeLab 服务或 Provider 凭据，只负责安全同步、单份最近成功快照、无交互 TUI 展示和受限远程显示命令执行。
 
 ## 2. 范围
 
@@ -95,6 +95,7 @@ flowchart TB
 | ADR-024 | daemon 持久保存有界待处理命令/结果，Pi 持久保存有界幂等结果与 sequence 高水位 | 支持断线与进程重启恢复，同时限制磁盘写入和重放窗口 |
 | ADR-025 | Grok 订阅量按 Codex 模式由远端 daemon 主动调用官方 CLI 使用的 credits billing 端点 | 认证态仍只读且留在远端主机；不执行 CLI、不刷新 Token、不把消费订阅与 xAI API team 余额混淆；兼容端点或 schema 变化时安全降级 |
 | ADR-026 | Grok weekly-only 卡片在 TUI 第二行显示 `5H --` 占位符 | 维持 Coding Plan 两行视觉结构，但明确该文本不是 5 小时指标、不进入快照、不参与阈值或百分比计算 |
+| ADR-027 | `antigravity_usage` 以固定参数执行本机官方 `agy usage --json` | 官方 CLI 1.5.22+ 直接输出结构化配额桶，无需用户配置状态行；固定参数、可执行文件权限校验与进程组回收把执行面限制在只读查询，节点仍不读写或刷新 `~/.gemini` 凭据 |
 
 ## 5. 高层数据模型
 
@@ -344,9 +345,9 @@ issued_at 且传输 TTL 不超过 5 分钟。页面/消息展示 duration 与传
 | `kimi_coding` | `GET /coding/v1/usages`，仅 404 时回退 `/usage` 一次 | `data` 或 `usage+limits` 的 used/limit/remaining/window/reset 字段 | 5 小时与每周剩余额度 |
 | `codex_usage` | `GET https://chatgpt.com/backend-api/wham/usage`，固定 HTTP/1.1 | `plan_type`、`rate_limit.primary_window/secondary_window`；兼容旧 `code_review_rate_limit` 与当前 `additional_rate_limits[].rate_limit` | 5 小时、每周和可识别的可选代码审查剩余额度 |
 | `grok_usage` | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits`；可用 `region=custom` + 已校验的 `base_url` 指定兼容代理 | 只读取官方 CLI `auth.json` 中有效登录项的 `key/user_id/expires_at`，请求头使用 CLI token-auth 标识；响应白名单为 `config.creditUsagePercent`、`config.isUnifiedBillingUser`、`config.currentPeriod.type/start/end` | 一个消费订阅 weekly quota：`value=100-creditUsagePercent`、`limit=100`、`unit=percent`、`resets_at=currentPeriod.end`；`compatibility_api`/`verified` |
-| `antigravity_usage` | 官方 CLI 的状态行命令接收标准输入 | `quota` 中 Gemini 与第三方订阅桶的 `remaining_fraction`、`reset_time` 和 `disabled` | `<id>.gemini` 和 `<id>.claude` 各取池内最低剩余百分比，并列时取最早重置时间，来源为 `official_cli` |
+| `antigravity_usage` | 本机官方 CLI `agy usage --json`（固定参数、非交互） | `status`、`command.name` 与 `command.data.groups[].buckets[]` 中 Gemini 与第三方订阅桶的 `remaining_fraction`、`reset_time` 和 `disabled` | `<id>.gemini` 和 `<id>.claude` 各取池内最低剩余百分比，并列时取最早重置时间，来源为 `official_cli` |
 
-Antigravity 的两个池在 Coding 页分别显示 `AGY Gemini` 和 `AGY Claude`。原生 `TOKEN PLAN` 每子页最多 6 张卡片，超出时标题显示当前子页和总页数，按 Coding 页停留时间轮换。节点采集间隔至少 5 分钟，有效期至少 15 分钟且须覆盖采集间隔，默认分别为 5 分钟和 20 分钟。同一份上报可在 15 分钟内复用，CLI 有新上报后，下次采集读取新文件。手动刷新直接重读文件，观测时间始终取自 CLI 上报。
+Antigravity 的两个池在 Coding 页分别显示 `AGY Gemini` 和 `AGY Claude`。原生 `TOKEN PLAN` 每子页最多 6 张卡片，超出时标题显示当前子页和总页数，按 Coding 页停留时间轮换。节点每个采集周期执行一次 `agy usage --json`，成功后以当前节点时间作为观测时间，不依赖状态行钩子或本地配额文件。采集间隔至少 5 分钟，有效期至少 15 分钟且须覆盖采集间隔，默认分别为 5 分钟和 20 分钟。瞬时失败不快速重试，最小退避不短于采集间隔。
 
 所有 quota 指标统一把 `value` 表示为剩余量、`limit` 表示总量；上游只给
 `used_percent` 时标准化为 `value=100-used_percent`、`limit=100` 并标记 `derived`。

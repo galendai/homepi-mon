@@ -103,7 +103,7 @@ The Pi never receives provider keys, `auth.json`, cookies, authorization headers
 |---|---|---|---|
 | `codex_usage` | Codex (wham/usage) | Existing Codex CLI `auth.json`, read-only | Compatibility usage endpoint |
 | `grok_usage` | Grok Usage | Official Grok CLI `auth.json`, read-only | CLI billing credits endpoint for the consumer weekly subscription quota |
-| `antigravity_usage` | Antigravity Usage | Official CLI status line on macOS or Linux | Separate remaining quota and reset time for the Gemini and Claude/GPT pools |
+| `antigravity_usage` | Antigravity Usage | Official `agy` CLI on macOS or Linux, read-only | Active `agy usage --json` query for the Gemini and Claude/GPT pools |
 | `minimax_coding` | MiniMax Coding Plan | MiniMax API / subscription key | Token Plan with one bounded legacy fallback |
 | `kimi_coding` | Kimi Coding Plan | Dedicated Coding Plan API key | China mainland 5-hour/weekly remaining quota and monthly usage (`region=cn`) |
 | `opencode_go` | OpenCode Go | Go API key from the OpenCode console | 5-hour, weekly and monthly subscription quota |
@@ -396,19 +396,9 @@ homepi-node provider add \
 
 The connector reads `~/.grok/auth.json` read-only and actively requests the official CLI billing credits endpoint. Responses with `creditUsagePercent` produce the weekly percentage. When Unified Billing omits that field and the weekly period contains the collection time, HomePi follows the official CLI interpretation of 0% used and displays 100% remaining with the real reset time. An explicit `null` remains `N/A`; an omitted percentage with an expired or future period is a schema error. It never starts Grok, refreshes tokens, or modifies the auth file. Use `-auth-file` only when the CLI auth state is stored at a different local path; a validated custom region can target a compatible proxy.
 
-To monitor Antigravity, run `agy` as the same OS user as `homepi-node`. Add this block to your CLI settings in `~/.gemini/antigravity-cli/settings.json`, then start a CLI session. Make sure `homepi-node` is on the CLI's PATH. If you already use a custom status line, pass a copy of its input to the HomePi command from your existing script. [Google's status line configuration](https://antigravity.google/docs/cli/statusline/)
+To monitor Antigravity, install `agy` 1.5.22 or newer and sign in by running it once as the same OS user as `homepi-node`. No status line hook is required: the node runs the fixed read-only query `agy usage --json` on every collection cycle and keeps only the normalized percentages and reset times. The connector never reads, refreshes, or writes `~/.gemini` credentials, and it never keeps or logs the raw CLI output. When the service `PATH` does not include the CLI, the node also looks in `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`; the resolved binary must be owned by the service user (or root) and must not be writable by others. [Antigravity CLI usage command](https://antigravity.google/docs/cli/commands/usage)
 
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "homepi-node antigravity-statusline",
-    "stack_with_default": true
-  }
-}
-```
-
-Add the provider and test the first reading. The node checks for updates every 5 minutes by default and marks observations older than 20 minutes stale. The hook writes one quota file under `homepi-node/antigravity` in the OS user cache. If you set `HOMEPI_NODE_DATA_DIR`, give the CLI and the node the same absolute directory.
+Add the provider and test the first reading. The node checks every 5 minutes by default and marks observations older than 20 minutes stale. Transient failures never retry faster than the collection interval.
 
 ```bash
 homepi-node provider add \
@@ -869,7 +859,7 @@ homepi-node doctor
 
 - For `codex_usage`, repair login through the official Codex CLI; HomePi does not refresh it.
 - For `grok_usage`, repair or renew login through the official Grok CLI; HomePi does not log in, refresh, or modify `auth.json`.
-- For Antigravity, open `/usage` in an `agy` session on the node host. The status line supplies fresh readings while the CLI reports quota events. Running the desktop app or IDE alone leaves the last observation in place. If no new report arrives within the freshness budget, the cards show `STALE`. Manual refresh rereads the latest local report with its original timestamp. [Antigravity CLI quota panel](https://antigravity.google/docs/cli/commands/usage)
+- For Antigravity, install `agy` 1.5.22 or newer and run it once as the service user to sign in. Every collection runs `agy usage --json`; when the CLI is missing, too old, signed out, or rate limited, the cards keep the last successful reading and show the classified error. Open `/usage` in an `agy` session to compare the values. [Antigravity CLI quota panel](https://antigravity.google/docs/cli/commands/usage)
 - For Grok Unified Billing, an omitted percentage in a current weekly period follows the official CLI zero-usage interpretation (100% remaining). An explicit `null` still shows `N/A`; expired or future periods cannot supply this zero-usage fallback.
 - For API providers, re-enter the key through Web Admin and run the read-only test before Apply.
 - A schema error may mean the upstream provider changed its response. Preserve only a redacted sample when reporting it.

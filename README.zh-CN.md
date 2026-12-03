@@ -103,7 +103,7 @@ Pi 永远不会收到 Provider Key、`auth.json`、Cookie、Authorization Header
 |---|---|---|---|
 | `codex_usage` | Codex (wham/usage) | 只读既有 Codex CLI `auth.json` | 兼容性用量端点 |
 | `grok_usage` | Grok Usage | 只读官方 Grok CLI `auth.json` | CLI billing credits 端点返回的消费订阅每周共享用量池 |
-| `antigravity_usage` | Antigravity Usage | macOS 或 Linux 上的官方 CLI 状态行 | Gemini 和 Claude/GPT 两个池分别显示剩余百分比和重置时间 |
+| `antigravity_usage` | Antigravity Usage | macOS 或 Linux 上的官方 `agy` CLI（只读） | 主动执行 `agy usage --json` 获取 Gemini 和 Claude/GPT 两个池的剩余量 |
 | `minimax_coding` | MiniMax Coding Plan | MiniMax API / Subscription Key | Token Plan，带一次有界旧路径回退 |
 | `kimi_coding` | Kimi Coding Plan | Coding Plan 专用 API Key | 中国大陆版 5 小时/每周余量及月使用量（`region=cn`） |
 | `opencode_go` | OpenCode Go | OpenCode 控制台的 Go API Key | 5 小时、每周、每月订阅剩余额度 |
@@ -395,19 +395,9 @@ homepi-node provider add \
 
 连接器只读 `~/.grok/auth.json`，主动请求官方 CLI 使用的 billing credits 端点。响应包含 `creditUsagePercent` 时显示每周剩余百分比；Unified Billing 省略该字段且 weekly 周期覆盖采集时刻时，HomePi 按官方 CLI 的零用量语义显示 100% 剩余与真实重置时间。显式 `null` 仍显示 `N/A`；省略百分比且周期已过期或尚未开始时返回 schema 错误。连接器不会启动 Grok、刷新 Token 或修改认证文件。只有官方 CLI 使用其他本地路径时才需要通过 `-auth-file` 指定路径；也可以使用经过校验的 `custom` 区域兼容代理。
 
-在节点主机以运行 `homepi-node` 的系统用户启动 `agy`。在 `~/.gemini/antigravity-cli/settings.json` 中加入以下配置，确认 CLI 的 PATH 能找到 `homepi-node` 后，新开一个 CLI 会话。如果已有自定义状态行，可由原脚本将同一份标准输入另送一份给 HomePi 命令。[Google 状态行配置文档](https://antigravity.google/docs/cli/statusline/)
+在节点主机安装 `agy` 1.5.22 或更新版本，并以运行 `homepi-node` 的系统用户执行一次完成登录。无需配置状态行钩子：节点每个采集周期主动执行固定只读查询 `agy usage --json`，只保留标准化后的剩余百分比和重置时间，不读取、刷新或写回 `~/.gemini` 凭据，也不保存或记录原始输出。服务的 `PATH` 找不到 CLI 时，节点还会尝试 `~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin`；解析符号链接后的二进制必须由服务用户或 `root` 持有，且不可被组或其他用户写入。[Antigravity CLI usage 命令](https://antigravity.google/docs/cli/commands/usage)
 
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "homepi-node antigravity-statusline",
-    "stack_with_default": true
-  }
-}
-```
-
-添加 Provider 并测试首次上报。节点默认每 5 分钟检查一次，有效期为 20 分钟。状态行命令在系统用户缓存目录的 `homepi-node/antigravity` 下保存一份配额文件。如使用 `HOMEPI_NODE_DATA_DIR`，请为 CLI 和节点设置相同的绝对目录。
+添加 Provider 并测试首次采集。节点默认每 5 分钟采集一次，有效期为 20 分钟；瞬时失败的重试间隔不会短于采集间隔。
 
 ```bash
 homepi-node provider add \
@@ -869,7 +859,7 @@ homepi-node doctor
 
 - `codex_usage` 必须通过官方 Codex CLI 修复登录；HomePi 不刷新登录态。
 - `grok_usage` 如需修复登录，应运行官方 Grok CLI；HomePi 不执行登录、刷新或修改 `auth.json`。
-- Antigravity 卡片可与节点主机上 `agy` 的 `/usage` 面板核对。新读数来自 CLI 的状态行上报。只运行桌面 App 或 IDE 时，显示端保留最近一次读数和观测时间。上报中断超过有效期后，卡片显示 `STALE`。手动刷新会重读最近一份本地数据。[Antigravity CLI 配额面板](https://antigravity.google/docs/cli/commands/usage)
+- Antigravity 需要安装 `agy` 1.5.22 或更新版本，并以服务用户执行一次完成登录。每次采集都会运行 `agy usage --json`；CLI 缺失、版本过旧、未登录或被限流时，卡片保留最近一次成功读数并显示对应错误分类。可在 `agy` 会话中打开 `/usage` 对照数值。[Antigravity CLI 配额面板](https://antigravity.google/docs/cli/commands/usage)
 - Grok Unified Billing 在当前有效 weekly 周期内省略百分比字段时，按官方 CLI 的零用量语义显示 100% 剩余。显式 `null` 仍显示 `N/A`；已过期或尚未开始的周期不适用零用量兼容。
 - API Provider 应在 Web Admin 重新输入 Key，并在 Apply 前执行只读 Test。
 - Schema 错误可能表示上游响应发生变化；提交问题时只能保留脱敏样本。
