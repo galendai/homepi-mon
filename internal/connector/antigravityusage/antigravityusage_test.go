@@ -40,7 +40,7 @@ func fixedRun(raw string) func(context.Context) ([]byte, error) {
 func TestUsageJSONToProviderMetrics(t *testing.T) {
 	c := usageConnector{spec: testSpec(), run: fixedRun(usageJSON), now: func() time.Time { return observed }}
 	ms, err := c.Collect(context.Background())
-	if err != nil || len(ms) != 2 {
+	if err != nil || len(ms) != 1 {
 		t.Fatalf("collect = %+v, %v", ms, err)
 	}
 	for i, want := range []struct {
@@ -49,7 +49,6 @@ func TestUsageJSONToProviderMetrics(t *testing.T) {
 		window          protocol.Window
 	}{
 		{"agy-main.gemini", "AGY Gemini", "25.55", time.Hour, protocol.WindowRolling5h},
-		{"agy-main.claude", "AGY Claude", "0", 72 * time.Hour, protocol.WindowWeekly},
 	} {
 		m := ms[i]
 		if err := m.Validate(); err != nil {

@@ -148,7 +148,7 @@ func TestRunUsageDiscoversAndExecutesCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	obs, err := parseUsage(raw, observed)
-	if err != nil || obs.Gemini == nil || obs.Claude == nil {
+	if err != nil || obs.Gemini == nil {
 		t.Fatalf("parsed CLI output = %+v, %v", obs, err)
 	}
 }

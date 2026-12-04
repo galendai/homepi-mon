@@ -103,7 +103,7 @@ The Pi never receives provider keys, `auth.json`, cookies, authorization headers
 |---|---|---|---|
 | `codex_usage` | Codex (wham/usage) | Existing Codex CLI `auth.json`, read-only | Compatibility usage endpoint |
 | `grok_usage` | Grok Usage | Official Grok CLI `auth.json`, read-only | CLI billing credits endpoint for the consumer weekly subscription quota |
-| `antigravity_usage` | Antigravity Usage | Official `agy` CLI on macOS or Linux, read-only | Active `agy usage --json` query for the Gemini and Claude/GPT pools |
+| `antigravity_usage` | Antigravity Usage | Official `agy` CLI on macOS or Linux, read-only | Active `agy usage --json` query for the Gemini pool |
 | `minimax_coding` | MiniMax Coding Plan | MiniMax API / subscription key | Token Plan with one bounded legacy fallback |
 | `kimi_coding` | Kimi Coding Plan | Dedicated Coding Plan API key | China mainland 5-hour/weekly remaining quota and monthly usage (`region=cn`) |
 | `opencode_go` | OpenCode Go | Go API key from the OpenCode console | 5-hour, weekly and monthly subscription quota |

@@ -12,12 +12,11 @@ import (
 	"github.com/galendai/homepi-mon/internal/protocol"
 )
 
-// observation is one reading of the two subscription pools. The CLI's raw
+// observation is one reading of the Gemini subscription pool. The CLI's raw
 // response, account identity and descriptions are never retained.
 type observation struct {
 	ObservedAt time.Time
 	Gemini     *quota
-	Claude     *quota
 }
 
 type quota struct {
@@ -26,22 +25,9 @@ type quota struct {
 	Window  protocol.Window
 }
 
-const (
-	poolGemini = 0
-	poolClaude = 1
-)
-
-// quotaBuckets maps the four recognised bucket IDs to their pool and window.
-// The CLI also reports AI-credit buckets, which stay outside HomePi's quota
-// contract; unknown IDs are ignored rather than guessed.
-var quotaBuckets = map[string]struct {
-	pool   int
-	window protocol.Window
-}{
-	"gemini-5h":     {poolGemini, protocol.WindowRolling5h},
-	"gemini-weekly": {poolGemini, protocol.WindowWeekly},
-	"3p-5h":         {poolClaude, protocol.WindowRolling5h},
-	"3p-weekly":     {poolClaude, protocol.WindowWeekly},
+var quotaBuckets = map[string]protocol.Window{
+	"gemini-5h":     protocol.WindowRolling5h,
+	"gemini-weekly": protocol.WindowWeekly,
 }
 
 // bucketHead is the only part common to every bucket. Credit and unknown
@@ -82,22 +68,21 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 	if doc.Status != "SUCCESS" || doc.Command.Name != "usage" {
 		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "unexpected Antigravity usage envelope")
 	}
-	var best [2]*quota
-	var minimum [2]*big.Rat
+	var best *quota
+	var minimum *big.Rat
 	seen := make(map[string]bool, len(quotaBuckets))
-	active := 0
 	for _, group := range doc.Command.Data.Groups {
 		for _, raw := range group.Buckets {
 			var head bucketHead
 			if json.Unmarshal(raw, &head) != nil {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity usage bucket")
 			}
-			spec, known := quotaBuckets[head.ID]
+			window, known := quotaBuckets[head.ID]
 			if !known {
 				continue
 			}
 			// A repeated subscription bucket means the CLI changed its
-			// grouping, so the two-pool contract can no longer be trusted.
+			// grouping, so the quota reading can no longer be trusted.
 			if seen[head.ID] {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "duplicate Antigravity quota bucket")
 			}
@@ -118,10 +103,9 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 			if err != nil || reset.IsZero() || !ok {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota fraction or reset time")
 			}
-			active++
-			if best[spec.pool] != nil {
-				cmp := fraction.Cmp(minimum[spec.pool])
-				if cmp > 0 || (cmp == 0 && !reset.Before(best[spec.pool].Reset)) {
+			if best != nil {
+				cmp := fraction.Cmp(minimum)
+				if cmp > 0 || (cmp == 0 && !reset.Before(best.Reset)) {
 					continue
 				}
 			}
@@ -131,14 +115,14 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 			if err != nil {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota percentage")
 			}
-			best[spec.pool] = &quota{Percent: &value, Reset: reset.UTC(), Window: spec.window}
-			minimum[spec.pool] = fraction
+			best = &quota{Percent: &value, Reset: reset.UTC(), Window: window}
+			minimum = fraction
 		}
 	}
-	if active == 0 {
+	if best == nil {
 		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "no active Antigravity subscription quota")
 	}
-	return observation{ObservedAt: at, Gemini: best[poolGemini], Claude: best[poolClaude]}, nil
+	return observation{ObservedAt: at, Gemini: best}, nil
 }
 
 func remainingFraction(raw json.RawMessage) (*big.Rat, bool) {

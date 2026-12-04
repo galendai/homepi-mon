@@ -24,7 +24,7 @@ func init() {
 		TypeID: typeID, Label: "Antigravity Usage", Provider: "antigravity",
 		MinInterval: config.AntigravityMinInterval, MinStaleAfter: config.AntigravityMinStaleAfter,
 		SupportedRegions: []string{"global"}, DefaultRegion: "global",
-		MetricIDSuffixes: []string{"gemini", "claude"},
+		MetricIDSuffixes: []string{"gemini"},
 	})
 }
 
@@ -69,25 +69,14 @@ func (c *usageConnector) Collect(ctx context.Context) ([]protocol.ProviderMetric
 		return nil, err
 	}
 	stale, _ := c.spec.StaleAfterDuration()
-	metrics := make([]protocol.ProviderMetric, 0, 2)
-	for _, pool := range []struct {
-		id, name string
-		order    int
-		reading  *quota
-	}{{"gemini", "AGY Gemini", 24, obs.Gemini}, {"claude", "AGY Claude", 25, obs.Claude}} {
-		q := pool.reading
-		if q == nil {
-			continue
-		}
-		limit := decimal.New(100, 0)
-		metrics = append(metrics, protocol.ProviderMetric{
-			ID: c.spec.ID + "." + pool.id, Provider: c.Provider(), AccountLabel: c.spec.AccountLabel,
-			DisplayName: pool.name, Order: pool.order, Group: "coding",
-			MetricKind: protocol.KindQuota, Value: q.Percent, Limit: &limit, Unit: "percent",
-			Window: q.Window, ResetsAt: &q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
-			Precision: protocol.PrecisionVerified, SourceKind: protocol.SourceOfficialCLI,
-			Status: protocol.StatusOK, Derived: []string{"percent"},
-		})
-	}
-	return metrics, nil
+	q := obs.Gemini
+	limit := decimal.New(100, 0)
+	return []protocol.ProviderMetric{{
+		ID: c.spec.ID + ".gemini", Provider: c.Provider(), AccountLabel: c.spec.AccountLabel,
+		DisplayName: "AGY Gemini", Order: 24, Group: "coding",
+		MetricKind: protocol.KindQuota, Value: q.Percent, Limit: &limit, Unit: "percent",
+		Window: q.Window, ResetsAt: &q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
+		Precision: protocol.PrecisionVerified, SourceKind: protocol.SourceOfficialCLI,
+		Status: protocol.StatusOK, Derived: []string{"percent"},
+	}}, nil
 }
