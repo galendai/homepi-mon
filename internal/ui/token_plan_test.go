@@ -215,6 +215,105 @@ func TestAntigravityPoolsRenderIndependently(t *testing.T) {
 	}
 }
 
+func TestAntigravityCombinesFiveHourAndWeeklyOnOneCard(t *testing.T) {
+	now := at("14:32")
+	fiveHourReset := now.Add(3*time.Hour + 40*time.Minute)
+	weeklyReset := now.Add(4*24*time.Hour + 7*time.Hour)
+	fiveHour, weekly, limit := decimal.New(84, 0), decimal.New(45, 0), decimal.New(100, 0)
+	snapshot := &protocol.MetricSnapshot{GeneratedAt: now, Metrics: []protocol.ProviderMetric{
+		{ID: "agy-main.gemini.5h", Provider: "antigravity", DisplayName: "AGY Gemini", Group: ui.GroupCoding,
+			Order: 24, MetricKind: protocol.KindQuota, Unit: "percent", Value: &fiveHour, Limit: &limit,
+			Window: protocol.WindowRolling5h, ResetsAt: &fiveHourReset, Status: protocol.StatusOK,
+			ObservedAt: now, Precision: protocol.PrecisionVerified},
+		{ID: "agy-main.gemini.weekly", Provider: "antigravity", DisplayName: "AGY Gemini", Group: ui.GroupCoding,
+			Order: 25, MetricKind: protocol.KindQuota, Unit: "percent", Value: &weekly, Limit: &limit,
+			Window: protocol.WindowWeekly, ResetsAt: &weeklyReset, Status: protocol.StatusOK,
+			ObservedAt: now, Precision: protocol.PrecisionVerified},
+	}}
+	opts := ui.BuildOptions{
+		Now: now, Connected: true, RotationEnabled: true,
+		Thresholds: protocol.DefaultThresholds(), FallbackNodeLabel: "DEV-MAC",
+	}
+	vm := ui.Build(snapshot, opts)
+	if len(vm.Coding) != 1 {
+		t.Fatalf("coding cards = %+v", vm.Coding)
+	}
+	card := vm.Coding[0]
+	if card.Name != "AGY Gemini" || card.WeeklyOnly || card.PercentLeft == nil || *card.PercentLeft != 84 ||
+		card.WeekPercentLeft == nil || *card.WeekPercentLeft != 45 || card.Status != protocol.DisplayOK ||
+		card.ResetFine != "RESET 3H40M" {
+		t.Fatalf("combined card = %+v", card)
+	}
+	model, err := ui.BuildTokenPlanModel(vm)
+	if err != nil || len(model.Plans) != 1 {
+		t.Fatalf("Token Plan = %+v, %v", model.Plans, err)
+	}
+	row := model.Plans[0]
+	if row.Name != "AGY Gemini" || row.PrimaryLabel != "5H LEFT" || row.PrimaryValue != "84%" ||
+		row.PrimaryStatus != protocol.DisplayOK || row.FiveHour != "84%" || row.FiveHourStatus != protocol.DisplayOK ||
+		row.Week != "45%" || row.WeekStatus != protocol.DisplayWarn || row.Month != "--" ||
+		row.Reset != "3H40M" || row.Status != protocol.DisplayOK {
+		t.Fatalf("Token Plan row = %+v", row)
+	}
+	compact, err := ui.RenderCompactOverviewString(vm, ui.StyleASCII)
+	if err != nil || !strings.Contains(compact, "AGY Gemini") || !strings.Contains(compact, "84%") || !strings.Contains(compact, "45%") {
+		t.Fatalf("compact overview = %v\n%s", err, compact)
+	}
+	ascii := ui.RenderString(vm)
+	if !strings.Contains(ascii, "5H 84% | WK 45% | MO --") {
+		t.Fatalf("ascii coding page missing both windows:\n%s", ascii)
+	}
+
+	// A low weekly quota still elevates the card badge and alert detail even
+	// while the 5-hour window has plenty of headroom.
+	lowWeekly := decimal.New(15, 0)
+	lowWeeklySnapshot := snapshot.Clone()
+	lowWeeklySnapshot.Metrics[1].Value = &lowWeekly
+	lowVM := ui.Build(lowWeeklySnapshot, opts)
+	if len(lowVM.Coding) != 1 || lowVM.Coding[0].Status != protocol.DisplayWarn ||
+		lowVM.Coding[0].AlertDetail != "WEEK   15% LEFT" {
+		t.Fatalf("low weekly alert = %+v", lowVM.Coding)
+	}
+
+	// When the 5-hour bucket is disabled by the CLI, the remaining weekly window
+	// still renders cleanly as WeeklyOnly without fabricating a 5H value.
+	zero := decimal.New(0, 0)
+	weeklyOnlySnapshot := &protocol.MetricSnapshot{GeneratedAt: now, Metrics: []protocol.ProviderMetric{
+		{ID: "agy-main.gemini.weekly", Provider: "antigravity", DisplayName: "AGY Gemini", Group: ui.GroupCoding,
+			Order: 25, MetricKind: protocol.KindQuota, Unit: "percent", Value: &zero, Limit: &limit,
+			Window: protocol.WindowWeekly, ResetsAt: &weeklyReset, Status: protocol.StatusOK,
+			ObservedAt: now, Precision: protocol.PrecisionVerified},
+	}}
+	weeklyVM := ui.Build(weeklyOnlySnapshot, opts)
+	weeklyModel, err := ui.BuildTokenPlanModel(weeklyVM)
+	if err != nil || len(weeklyModel.Plans) != 1 {
+		t.Fatalf("weekly-only Token Plan = %+v, %v", weeklyModel.Plans, err)
+	}
+	wrow := weeklyModel.Plans[0]
+	if wrow.PrimaryLabel != "WEEK LEFT" || wrow.PrimaryValue != "0%" || wrow.FiveHour != "--" ||
+		wrow.Week != "0%" || wrow.Status != protocol.DisplayCrit {
+		t.Fatalf("weekly-only row = %+v", wrow)
+	}
+
+	// Distinct pools with window suffixes still stay on separate cards.
+	claudeFive, claudeWeek := decimal.New(70, 0), decimal.New(20, 0)
+	twoPools := &protocol.MetricSnapshot{GeneratedAt: now, Metrics: append(snapshot.Metrics,
+		protocol.ProviderMetric{ID: "agy-main.claude.5h", Provider: "antigravity", DisplayName: "AGY Claude", Group: ui.GroupCoding,
+			Order: 26, MetricKind: protocol.KindQuota, Unit: "percent", Value: &claudeFive, Limit: &limit,
+			Window: protocol.WindowRolling5h, ResetsAt: &fiveHourReset, Status: protocol.StatusOK,
+			ObservedAt: now, Precision: protocol.PrecisionVerified},
+		protocol.ProviderMetric{ID: "agy-main.claude.weekly", Provider: "antigravity", DisplayName: "AGY Claude", Group: ui.GroupCoding,
+			Order: 27, MetricKind: protocol.KindQuota, Unit: "percent", Value: &claudeWeek, Limit: &limit,
+			Window: protocol.WindowWeekly, ResetsAt: &weeklyReset, Status: protocol.StatusOK,
+			ObservedAt: now, Precision: protocol.PrecisionVerified},
+	)}
+	twoVM := ui.Build(twoPools, opts)
+	if len(twoVM.Coding) != 2 || twoVM.Coding[0].Name != "AGY Gemini" || twoVM.Coding[1].Name != "AGY Claude" ||
+		*twoVM.Coding[1].PercentLeft != 70 || *twoVM.Coding[1].WeekPercentLeft != 20 {
+		t.Fatalf("two pools = %+v", twoVM.Coding)
+	}
+}
+
 func TestTokenPlanModelPaginatesAtSixCards(t *testing.T) {
 	for _, count := range []int{6, 7, 8} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {

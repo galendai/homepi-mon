@@ -1,5 +1,5 @@
-// Package antigravityusage collects the official Antigravity CLI's two
-// subscription quota pools with the fixed read-only query `agy usage --json`.
+// Package antigravityusage collects the official Antigravity CLI's Gemini
+// subscription quota windows with the fixed read-only query `agy usage --json`.
 package antigravityusage
 
 import (
@@ -24,7 +24,7 @@ func init() {
 		TypeID: typeID, Label: "Antigravity Usage", Provider: "antigravity",
 		MinInterval: config.AntigravityMinInterval, MinStaleAfter: config.AntigravityMinStaleAfter,
 		SupportedRegions: []string{"global"}, DefaultRegion: "global",
-		MetricIDSuffixes: []string{"gemini"},
+		MetricIDSuffixes: []string{"gemini.5h", "gemini.weekly"},
 	})
 }
 
@@ -69,14 +69,28 @@ func (c *usageConnector) Collect(ctx context.Context) ([]protocol.ProviderMetric
 		return nil, err
 	}
 	stale, _ := c.spec.StaleAfterDuration()
-	q := obs.Gemini
-	limit := decimal.New(100, 0)
-	return []protocol.ProviderMetric{{
-		ID: c.spec.ID + ".gemini", Provider: c.Provider(), AccountLabel: c.spec.AccountLabel,
-		DisplayName: "AGY Gemini", Order: 24, Group: "coding",
-		MetricKind: protocol.KindQuota, Value: q.Percent, Limit: &limit, Unit: "percent",
-		Window: q.Window, ResetsAt: &q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
-		Precision: protocol.PrecisionVerified, SourceKind: protocol.SourceOfficialCLI,
-		Status: protocol.StatusOK, Derived: []string{"percent"},
-	}}, nil
+	metrics := make([]protocol.ProviderMetric, 0, 2)
+	for _, item := range []struct {
+		suffix  string
+		order   int
+		reading *quota
+	}{
+		{"gemini.5h", 24, obs.FiveHour},
+		{"gemini.weekly", 25, obs.Weekly},
+	} {
+		q := item.reading
+		if q == nil {
+			continue
+		}
+		limit := decimal.New(100, 0)
+		metrics = append(metrics, protocol.ProviderMetric{
+			ID: c.spec.ID + "." + item.suffix, Provider: c.Provider(), AccountLabel: c.spec.AccountLabel,
+			DisplayName: "AGY Gemini", Order: item.order, Group: "coding",
+			MetricKind: protocol.KindQuota, Value: q.Percent, Limit: &limit, Unit: "percent",
+			Window: q.Window, ResetsAt: &q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
+			Precision: protocol.PrecisionVerified, SourceKind: protocol.SourceOfficialCLI,
+			Status: protocol.StatusOK, Derived: []string{"percent"},
+		})
+	}
+	return metrics, nil
 }

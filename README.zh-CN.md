@@ -103,7 +103,7 @@ Pi 永远不会收到 Provider Key、`auth.json`、Cookie、Authorization Header
 |---|---|---|---|
 | `codex_usage` | Codex (wham/usage) | 只读既有 Codex CLI `auth.json` | 兼容性用量端点 |
 | `grok_usage` | Grok Usage | 只读官方 Grok CLI `auth.json` | CLI billing credits 端点返回的消费订阅每周共享用量池 |
-| `antigravity_usage` | Antigravity Usage | macOS 或 Linux 上的官方 `agy` CLI（只读） | 主动执行 `agy usage --json` 获取 Gemini 池的剩余量 |
+| `antigravity_usage` | Antigravity Usage | macOS 或 Linux 上的官方 `agy` CLI（只读） | 主动执行 `agy usage --json` 获取 Gemini 池的 5 小时与每周剩余额度 |
 | `minimax_coding` | MiniMax Coding Plan | MiniMax API / Subscription Key | Token Plan，带一次有界旧路径回退 |
 | `kimi_coding` | Kimi Coding Plan | Coding Plan 专用 API Key | 中国大陆版 5 小时/每周余量及月使用量（`region=cn`） |
 | `opencode_go` | OpenCode Go | OpenCode 控制台的 Go API Key | 5 小时、每周、每月订阅剩余额度 |

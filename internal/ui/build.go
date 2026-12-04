@@ -286,7 +286,9 @@ func buildCards(metrics []protocol.ProviderMetric, group string, opts BuildOptio
 		key := m.Provider
 		// Each Antigravity pool and the Codex code review quota have their own card.
 		codeReview := m.Provider == "openai" && strings.HasSuffix(m.ID, ".code_review")
-		if group == GroupCoding && (m.Provider == "antigravity" || codeReview) {
+		if group == GroupCoding && m.Provider == "antigravity" {
+			key = antigravityCardKey(m.ID)
+		} else if group == GroupCoding && codeReview {
 			key = m.ID
 		}
 		g, ok := byProvider[key]
@@ -341,6 +343,17 @@ func buildCards(metrics []protocol.ProviderMetric, group string, opts BuildOptio
 		}
 	}
 	return cards, alerts, critical
+}
+
+// antigravityCardKey groups an Antigravity pool's 5h and weekly metrics onto
+// one card while keeping separate pools and legacy single-metric IDs distinct.
+func antigravityCardKey(id string) string {
+	for _, suffix := range []string{".5h", ".weekly"} {
+		if base, ok := strings.CutSuffix(id, suffix); ok && base != "" {
+			return base
+		}
+	}
+	return id
 }
 
 func (g *providerGroup) toCard(opts BuildOptions) (Card, bool, bool) {

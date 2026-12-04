@@ -12,11 +12,12 @@ import (
 	"github.com/galendai/homepi-mon/internal/protocol"
 )
 
-// observation is one reading of the Gemini subscription pool. The CLI's raw
-// response, account identity and descriptions are never retained.
+// observation is one reading of the Gemini subscription pool windows. The
+// CLI's raw response, account identity and descriptions are never retained.
 type observation struct {
 	ObservedAt time.Time
-	Gemini     *quota
+	FiveHour   *quota
+	Weekly     *quota
 }
 
 type quota struct {
@@ -48,8 +49,8 @@ type usageBucket struct {
 	Reset     string          `json:"reset_time"`
 }
 
-// parseUsage validates the envelope and reduces the buckets to the lowest
-// remaining fraction per pool, preferring the earliest reset time on a tie.
+// parseUsage validates the envelope and extracts the active Gemini 5-hour and
+// weekly quota buckets without collapsing them into a single window.
 func parseUsage(raw []byte, at time.Time) (observation, error) {
 	var doc struct {
 		Status  string `json:"status"`
@@ -68,8 +69,7 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 	if doc.Status != "SUCCESS" || doc.Command.Name != "usage" {
 		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "unexpected Antigravity usage envelope")
 	}
-	var best *quota
-	var minimum *big.Rat
+	obs := observation{ObservedAt: at}
 	seen := make(map[string]bool, len(quotaBuckets))
 	for _, group := range doc.Command.Data.Groups {
 		for _, raw := range group.Buckets {
@@ -103,26 +103,25 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 			if err != nil || reset.IsZero() || !ok {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota fraction or reset time")
 			}
-			if best != nil {
-				cmp := fraction.Cmp(minimum)
-				if cmp > 0 || (cmp == 0 && !reset.Before(best.Reset)) {
-					continue
-				}
-			}
-			// Compare exact fractions and round only when writing HomePi's wire decimal.
+			// Round exact fractions only when writing HomePi's wire decimal.
 			percent := new(big.Rat).Mul(fraction, big.NewRat(100, 1)).FloatString(decimal.MaxScale)
 			value, err := decimal.Parse(strings.TrimRight(strings.TrimRight(percent, "0"), "."))
 			if err != nil {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota percentage")
 			}
-			best = &quota{Percent: &value, Reset: reset.UTC(), Window: window}
-			minimum = fraction
+			q := &quota{Percent: &value, Reset: reset.UTC(), Window: window}
+			switch window {
+			case protocol.WindowRolling5h:
+				obs.FiveHour = q
+			case protocol.WindowWeekly:
+				obs.Weekly = q
+			}
 		}
 	}
-	if best == nil {
+	if obs.FiveHour == nil && obs.Weekly == nil {
 		return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "no active Antigravity subscription quota")
 	}
-	return observation{ObservedAt: at, Gemini: best}, nil
+	return obs, nil
 }
 
 func remainingFraction(raw json.RawMessage) (*big.Rat, bool) {

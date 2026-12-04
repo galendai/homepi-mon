@@ -196,7 +196,8 @@ func TestProviderTestCollectsAntigravityFromCLI(t *testing.T) {
 	}
 	script := "#!/bin/sh\nprintf '%s' '" + `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
 		{"buckets":[
-			{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":"2027-01-01T00:00:00Z"},
+			{"id":"gemini-5h","remaining_fraction":0.84,"reset_time":"2027-01-01T00:00:00Z"},
+			{"id":"gemini-weekly","remaining_fraction":0.45,"reset_time":"2027-01-04T00:00:00Z"},
 			{"id":"3p-weekly","remaining_fraction":0.25,"reset_time":"2027-01-04T00:00:00Z"}]}]}}}` + "'\n"
 	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)

@@ -122,11 +122,11 @@ OpenCode Go 补充：`opencode_go` 使用 `GET https://opencode.ai/zen/go/v1/usa
 - 采集不执行 lan-router UCI 写入、PUT/POST、selector/节点切换或服务重启。唯一主动操作是 delay GET；该请求可以产生 HTTP 204 探测并更新 Mihomo 内存中的 delay history，这不改变 HomePi 的控制只读边界，也不得被描述为零副作用。
 - 本节规定代码行为，不表示已在 lan-router 或 Pi 上完成部署；部署与服务重启仍需要操作者单独授权。
 
-### 5.5 Antigravity 双配额池
+### 5.5 Antigravity Gemini 配额池
 
 - 每轮采集执行一次本机官方 CLI `1.5.22+` 的固定只读查询 `agy usage --json`：`stdin` 为空、`NO_COLOR=1`、`TERM=dumb`，标准输出与标准错误各限制 1 MiB。先按 `exec.LookPath("agy")`，再依次尝试 `~/.local/bin/agy`、`/opt/homebrew/bin/agy`、`/usr/local/bin/agy`；解析符号链接后必须是当前用户或 `root` 持有、对服务用户可执行（按 `access(2)` 的 owner/group/other 实际访问权限判定）、非组/全局可写（`perm & 0o022 == 0`）的普通文件，不接受配置任意命令字符串。
-- 要求 `status=SUCCESS` 且 `command.name=usage`，遍历 `command.data.groups[].buckets[]`，只识别 `gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly`。未知桶和 AI 积分桶忽略；同一受识别桶 ID 重复按 `schema_changed` 处理。跳过 `disabled: true` 的桶（其 `reset_time` 可以缺省）；活动桶沿用精确有理数比较 `remaining_fraction`（`0..1`）与 `RFC3339Nano` `reset_time`，每池取最低剩余比例（并列取最早重置时间），零个可用订阅桶返回 `schema_changed`。
-- `<id>.gemini` 和 `<id>.claude` 分别输出 `limit=100`、`unit=percent` 的剩余量。窗口由所选桶的 `-5h` 或 `-weekly` 决定，临近重置的周配额仍属于周窗口。采集成功即以当前节点时间作为 `observed_at`；不写本地配额缓存，不读取或刷新 `~/.gemini` 下的凭据，也不保留原始输出。
+- 要求 `status=SUCCESS` 且 `command.name=usage`，遍历 `command.data.groups[].buckets[]`，只识别 `gemini-5h` 与 `gemini-weekly` 两个订阅桶。未知桶、第三方池桶与 AI 积分桶忽略；同一受识别桶 ID 重复按 `schema_changed` 处理。跳过 `disabled: true` 的桶（其 `reset_time` 可以缺省）；活动桶校验 `remaining_fraction`（`0..1` 精确有理数）与 `RFC3339Nano` `reset_time`，分别保留为独立的 5 小时与每周窗口而不互相折叠；零个可用订阅桶返回 `schema_changed`。
+- `<id>.gemini.5h`（`rolling_5h`，order=24）与 `<id>.gemini.weekly`（`weekly`，order=25）分别输出 `limit=100`、`unit=percent` 的剩余量与各自重置时间，由 UI 按池聚合到同一张 `AGY Gemini` 卡片展示。采集成功即以当前节点时间作为 `observed_at`；不写本地配额缓存，不读取或刷新 `~/.gemini` 下的凭据，也不保留原始输出。
 - 执行时建立独立进程组（`Setpgid`），超时或取消时向整个进程组发送 `SIGKILL` 并设 2 秒 `WaitDelay`。即使 CLI 主进程先退出，只要输出管道仍被其子进程持有，取消同样回收整个进程组并把该轮判为 `timeout`；管道排空超过 `WaitDelay`（零或非零退出状态均适用）时也会回收进程组内残留的子进程，错误按 `network` 分类。错误分类：找不到合法二进制返回 `invalid_config`；CLI 不支持该子命令（`<1.5.22`）返回 `unsupported`；未登录/`401`/`403`/账号受限返回 `auth`；`429`/`RESOURCE_EXHAUSTED` 返回 `rate_limited`；上下文超时返回 `timeout`；其余执行或连接失败返回 `network`。错误信息与日志不包含原始输出或账号信息。
 - 默认 `interval=5m`、`stale_after=20m`，下限分别为 5 分钟和 15 分钟，有效期还须覆盖采集间隔。调度策略设 `FastRetries=0`、`MinBackoff=interval`、`MaxBackoff=max(30m, 2*interval)`，认证退避保持 15 分钟、不支持退避保持 1 小时、抖动 10%，确保瞬时失败或限流时不会高频拉起官方 CLI。
 - 旧版 `homepi-node antigravity-statusline` 子命令与用户缓存目录下的 `homepi-node/antigravity/quota.json` 已移除；升级用户删除 `~/.gemini/antigravity-cli/settings.json` 中的 `statusLine` 配置即可。

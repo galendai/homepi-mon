@@ -345,9 +345,9 @@ issued_at 且传输 TTL 不超过 5 分钟。页面/消息展示 duration 与传
 | `kimi_coding` | `GET /coding/v1/usages`，仅 404 时回退 `/usage` 一次 | `data` 或 `usage+limits` 的 used/limit/remaining/window/reset 字段 | 5 小时与每周剩余额度 |
 | `codex_usage` | `GET https://chatgpt.com/backend-api/wham/usage`，固定 HTTP/1.1 | `plan_type`、`rate_limit.primary_window/secondary_window`；兼容旧 `code_review_rate_limit` 与当前 `additional_rate_limits[].rate_limit` | 5 小时、每周和可识别的可选代码审查剩余额度 |
 | `grok_usage` | `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits`；可用 `region=custom` + 已校验的 `base_url` 指定兼容代理 | 只读取官方 CLI `auth.json` 中有效登录项的 `key/user_id/expires_at`，请求头使用 CLI token-auth 标识；响应白名单为 `config.creditUsagePercent`、`config.isUnifiedBillingUser`、`config.currentPeriod.type/start/end` | 一个消费订阅 weekly quota：`value=100-creditUsagePercent`、`limit=100`、`unit=percent`、`resets_at=currentPeriod.end`；`compatibility_api`/`verified` |
-| `antigravity_usage` | 本机官方 CLI `agy usage --json`（固定参数、非交互） | `status`、`command.name` 与 `command.data.groups[].buckets[]` 中 Gemini 与第三方订阅桶的 `remaining_fraction`、`reset_time` 和 `disabled` | `<id>.gemini` 和 `<id>.claude` 各取池内最低剩余百分比，并列时取最早重置时间，来源为 `official_cli` |
+| `antigravity_usage` | 本机官方 CLI `agy usage --json`（固定参数、非交互） | `status`、`command.name` 与 `command.data.groups[].buckets[]` 中 Gemini 订阅桶（`gemini-5h`、`gemini-weekly`）的 `remaining_fraction`、`reset_time` 和 `disabled` | 分别输出 `<id>.gemini.5h`（`rolling_5h`）与 `<id>.gemini.weekly`（`weekly`）剩余百分比与各自重置时间，来源为 `official_cli` |
 
-Antigravity 的两个池在 Coding 页分别显示 `AGY Gemini` 和 `AGY Claude`。原生 `TOKEN PLAN` 每子页最多 6 张卡片，超出时标题显示当前子页和总页数，按 Coding 页停留时间轮换。节点每个采集周期执行一次 `agy usage --json`，成功后以当前节点时间作为观测时间，不依赖状态行钩子或本地配额文件。采集间隔至少 5 分钟，有效期至少 15 分钟且须覆盖采集间隔，默认分别为 5 分钟和 20 分钟。瞬时失败不快速重试，最小退避不短于采集间隔。
+Antigravity 在 Coding 页合并展示为 `AGY Gemini` 卡片，同时呈现 5H 与 WEEK 剩余百分比（某窗口被 CLI 标记 `disabled: true` 时跳过该窗口，仅剩 weekly 时按 weekly-only 呈现）。原生 `TOKEN PLAN` 每子页最多 6 张卡片，超出时标题显示当前子页和总页数，按 Coding 页停留时间轮换。节点每个采集周期执行一次 `agy usage --json`，成功后以当前节点时间作为观测时间，不依赖状态行钩子或本地配额文件。采集间隔至少 5 分钟，有效期至少 15 分钟且须覆盖采集间隔，默认分别为 5 分钟和 20 分钟。瞬时失败不快速重试，最小退避不短于采集间隔。
 
 所有 quota 指标统一把 `value` 表示为剩余量、`limit` 表示总量；上游只给
 `used_percent` 时标准化为 `value=100-used_percent`、`limit=100` 并标记 `derived`。

@@ -3,6 +3,7 @@ package antigravityusage
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -10,20 +11,21 @@ import (
 	"github.com/galendai/homepi-mon/internal/config"
 	"github.com/galendai/homepi-mon/internal/connector"
 	"github.com/galendai/homepi-mon/internal/protocol"
+	"github.com/galendai/homepi-mon/internal/providermeta"
 )
 
 var observed = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// usageJSON mirrors an `agy 1.5.22+` response with a disabled bucket that
-// omits reset_time, AI-credit buckets whose fields have their own shapes, and
-// an unknown bucket.
+// usageJSON mirrors an `agy 1.5.22+` response with a weekly quota lower than
+// the 5-hour quota, a disabled bucket that omits reset_time, AI-credit buckets
+// whose fields have their own shapes, and an unknown bucket.
 const usageJSON = `{"conversation_id":"discard-me","status":"SUCCESS","command":{"name":"usage","data":{"groups":[
 	{"name":"Gemini Models","buckets":[
 		{"id":"g1-credits","remaining_amount":500,"reset_time":123},
 		{"id":"unknown-flags","remaining_amount":5,"disabled":1},
 		{"id":"unknown-credits","remaining_amount":5,"reset_time":{"seconds":5}},
-		{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.2555,"reset_time":"2026-01-01T02:00:00Z"},
-		{"id":"gemini-5h","window":"5h","remaining_fraction":0.2555,"reset_time":"2026-01-01T01:00:00Z"}]},
+		{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.4451,"reset_time":"2026-01-05T08:50:00Z"},
+		{"id":"gemini-5h","window":"5h","remaining_fraction":0.837,"reset_time":"2026-01-01T03:40:00Z"}]},
 	{"name":"Claude and GPT models","buckets":[
 		{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-01-04T00:00:00Z"},
 		{"id":"3p-5h","window":"5h","disabled":true,"remaining_fraction":1}]}]}}}`
@@ -38,9 +40,13 @@ func fixedRun(raw string) func(context.Context) ([]byte, error) {
 }
 
 func TestUsageJSONToProviderMetrics(t *testing.T) {
+	meta, ok := providermeta.Lookup(typeID)
+	if !ok || !reflect.DeepEqual(meta.MetricIDSuffixes, []string{"gemini.5h", "gemini.weekly"}) {
+		t.Fatalf("providermeta = %+v, %v", meta, ok)
+	}
 	c := usageConnector{spec: testSpec(), run: fixedRun(usageJSON), now: func() time.Time { return observed }}
 	ms, err := c.Collect(context.Background())
-	if err != nil || len(ms) != 1 {
+	if err != nil || len(ms) != 2 {
 		t.Fatalf("collect = %+v, %v", ms, err)
 	}
 	for i, want := range []struct {
@@ -48,7 +54,8 @@ func TestUsageJSONToProviderMetrics(t *testing.T) {
 		reset           time.Duration
 		window          protocol.Window
 	}{
-		{"agy-main.gemini", "AGY Gemini", "25.55", time.Hour, protocol.WindowRolling5h},
+		{"agy-main.gemini.5h", "AGY Gemini", "83.7", 3*time.Hour + 40*time.Minute, protocol.WindowRolling5h},
+		{"agy-main.gemini.weekly", "AGY Gemini", "44.51", 4*24*time.Hour + 8*time.Hour + 50*time.Minute, protocol.WindowWeekly},
 	} {
 		m := ms[i]
 		if err := m.Validate(); err != nil {
@@ -60,11 +67,49 @@ func TestUsageJSONToProviderMetrics(t *testing.T) {
 			m.Limit.String() != "100" || m.Status != protocol.StatusOK || m.Precision != protocol.PrecisionVerified ||
 			m.SourceKind != protocol.SourceOfficialCLI || strings.Join(m.Derived, ",") != "percent" ||
 			m.StaleAfter != protocol.Duration(20*time.Minute) {
-			t.Fatalf("pool %d = %+v", i, m)
+			t.Fatalf("window %d = %+v", i, m)
 		}
 	}
 	if _, err := c.Collect(connector.WithForceRefresh(context.Background())); err != nil {
 		t.Fatalf("forced refresh = %v", err)
+	}
+}
+
+func TestUsageJSONSupportsSingleActiveWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		raw       string
+		wantID    string
+		wantOrder int
+		wantValue string
+		wantWin   protocol.Window
+	}{
+		{
+			name: "weekly only when 5h is disabled",
+			raw: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
+				{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-01-04T00:00:00Z"},
+				{"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":1}]}]}}}`,
+			wantID: "agy-main.gemini.weekly", wantOrder: 25, wantValue: "0", wantWin: protocol.WindowWeekly,
+		},
+		{
+			name: "5h only when weekly is disabled",
+			raw: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
+				{"id":"gemini-weekly","window":"weekly","disabled":true,"remaining_fraction":1},
+				{"id":"gemini-5h","window":"5h","remaining_fraction":0.62,"reset_time":"2026-01-01T02:00:00Z"}]}]}}}`,
+			wantID: "agy-main.gemini.5h", wantOrder: 24, wantValue: "62", wantWin: protocol.WindowRolling5h,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := usageConnector{spec: testSpec(), run: fixedRun(tc.raw), now: func() time.Time { return observed }}
+			ms, err := c.Collect(context.Background())
+			if err != nil || len(ms) != 1 {
+				t.Fatalf("collect = %+v, %v", ms, err)
+			}
+			m := ms[0]
+			if m.ID != tc.wantID || m.Order != tc.wantOrder || m.Value.String() != tc.wantValue || m.Window != tc.wantWin {
+				t.Fatalf("metric = %+v", m)
+			}
+		})
 	}
 }
 
@@ -113,21 +158,22 @@ func bucketJSON(fraction, reset string) string {
 		{"id":"gemini-5h","remaining_fraction":` + fraction + `,"reset_time":` + reset + `}]}]}}}`
 }
 
-func TestUsageJSONKeepsExactFractionsAndTieBreak(t *testing.T) {
+func TestUsageJSONKeepsExactFractionsAndNanosecondResets(t *testing.T) {
 	raw := bucketJSON(`0.19808286428451538`, `"2026-01-01T05:00:00Z"`)
 	obs, err := parseUsage([]byte(raw), observed)
-	if err != nil || obs.Gemini == nil || obs.Gemini.Percent.String() != "19.808286428" {
-		t.Fatalf("exact fraction = %+v, %v", obs.Gemini, err)
+	if err != nil || obs.FiveHour == nil || obs.Weekly != nil || obs.FiveHour.Percent.String() != "19.808286428" {
+		t.Fatalf("exact fraction = %+v, %v", obs, err)
 	}
-	// The earliest reset wins a fraction tie, and the later one never replaces it.
+	// A lower weekly remaining fraction must never hide or overwrite the 5-hour window.
 	obs, err = parseUsage([]byte(usageJSON), observed)
-	if err != nil || obs.Gemini == nil || !obs.Gemini.Reset.Equal(observed.Add(time.Hour)) {
-		t.Fatalf("tie break = %+v, %v", obs.Gemini, err)
+	if err != nil || obs.FiveHour == nil || obs.Weekly == nil ||
+		obs.FiveHour.Percent.String() != "83.7" || obs.Weekly.Percent.String() != "44.51" {
+		t.Fatalf("independent windows = %+v, %v", obs, err)
 	}
 	// RFC3339Nano is the CLI's documented reset format.
 	obs, err = parseUsage([]byte(bucketJSON(`0.5`, `"2026-01-01T01:00:00.123456789Z"`)), observed)
-	if err != nil || obs.Gemini == nil || obs.Gemini.Reset.Nanosecond() != 123456789 {
-		t.Fatalf("nanosecond reset = %+v, %v", obs.Gemini, err)
+	if err != nil || obs.FiveHour == nil || obs.FiveHour.Reset.Nanosecond() != 123456789 {
+		t.Fatalf("nanosecond reset = %+v, %v", obs, err)
 	}
 }
 
