@@ -362,7 +362,7 @@ static void build_token_plan(gui_renderer *renderer)
         lv_label_set_text(row->unavailable, "Quota unavailable");
         for(int j = 0; j < GUI_TOKEN_PLAN_WINDOWS; j++) {
             row->windows[j].ring = make_quota_ring(row->card);
-            row->windows[j].label = make_label(row->card, 63, 0, 43, 20, &lv_font_montserrat_12, 0xAAB6B2, 0);
+            row->windows[j].label = make_label(row->card, 74, 0, 27, 20, &lv_font_montserrat_12, 0xAAB6B2, 0);
             row->windows[j].left = make_label(row->card, 103, 0, 40, 20, &lv_font_montserrat_12, 0xEAF6FF, 0);
             row->windows[j].reset = make_label(row->card, 144, 0, 65, 20, &lv_font_montserrat_12, 0xEAF6FF, 0);
             lv_obj_set_style_text_align(row->windows[j].left, LV_TEXT_ALIGN_RIGHT, 0);

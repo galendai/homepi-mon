@@ -124,8 +124,8 @@ func BuildTokenPlanModel(vm ViewModel) (TokenPlanModel, error) {
 			reset string
 		}{
 			{"5H", fiveHour, card.FiveHourReset},
-			{"Week", week, card.WeekReset},
-			{"Month", month, card.MonthReset},
+			{"WK", week, card.WeekReset},
+			{"MO", month, card.MonthReset},
 		} {
 			if card.Status == protocol.DisplayAuth || (w.reset == "" && (w.left == nil || *w.left < 0)) {
 				continue
