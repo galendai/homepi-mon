@@ -221,7 +221,7 @@ func TestPixelScreenDrawsTokenPlanCards(t *testing.T) {
 	vm := ui.ViewModel{
 		NodeLabel: "DEV-MAC", Page: string(ui.PageCoding), Link: protocol.LinkLive, HasSnapshot: true,
 		Coding: []ui.Card{
-			{Name: "MiniMax", PercentLeft: &remaining, ResetFine: "RESET 2H14M", Status: protocol.DisplayOK},
+			{Name: "MiniMax", PercentLeft: &remaining, FiveHourReset: "2h 14m", Status: protocol.DisplayOK},
 			{Name: "Codex", PercentLeft: &remaining, WeekPercentLeft: &remaining, Status: protocol.DisplayOK},
 			{Name: "Kimi Code", PercentLeft: &remaining, WeekPercentLeft: &remaining, Status: protocol.DisplayOK},
 			{Name: "OpenCode Go", PercentLeft: &remaining, Status: protocol.DisplayOK},
@@ -239,9 +239,9 @@ func TestPixelScreenDrawsTokenPlanCards(t *testing.T) {
 	}
 	frame := renderer.tokenPlanFrames[0]
 	if frame.PlanCount != 6 || frame.Plans[5].Name != "Plan Six" ||
-		frame.Plans[0].Name != "MiniMax" || frame.Plans[0].PrimaryLabel != "5H LEFT" ||
-		frame.Plans[0].PrimaryValue != "68%" || frame.Plans[0].FiveHour != "68%" ||
-		frame.Plans[0].Week != "--" || frame.Plans[0].Reset != "2H14M" {
+		frame.Plans[0].Name != "MiniMax" ||
+		frame.Plans[0].Windows[0] != (guirender.TokenPlanWindowFrame{Label: "5H", Left: "68%", Reset: "2h 14m", Tone: guirender.TokenPlanToneOK}) ||
+		frame.Plans[0].Windows[1].Label != "" {
 		t.Fatalf("unexpected token plan cards: %+v", frame.Plans)
 	}
 	if len(renderer.apiUsageFrames) != 0 {
@@ -261,9 +261,8 @@ func TestPixelScreenDrawsTokenPlanCards(t *testing.T) {
 	if err := screen.draw(vm); err != nil {
 		t.Fatal(err)
 	}
-	if len(renderer.tokenPlanFrames) != 2 || renderer.tokenPlanFrames[1].Plans[0].FiveHour != "19%" ||
-		renderer.tokenPlanFrames[1].Plans[0].PrimaryTone != guirender.TokenPlanToneCritical ||
-		renderer.tokenPlanFrames[1].Plans[0].FiveHourTone != guirender.TokenPlanToneCritical {
+	if len(renderer.tokenPlanFrames) != 2 || renderer.tokenPlanFrames[1].Plans[0].Windows[0].Left != "19%" ||
+		renderer.tokenPlanFrames[1].Plans[0].Windows[0].Tone != guirender.TokenPlanToneCritical {
 		t.Fatalf("low quota did not update: %+v", renderer.tokenPlanFrames)
 	}
 	vm.Coding = append(vm.Coding, ui.Card{Name: "Plan Seven", PercentLeft: &remaining, Status: protocol.DisplayOK})

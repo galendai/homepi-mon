@@ -197,12 +197,11 @@ func buildPixelTokenPlanFrame(vm ui.ViewModel) (guirender.TokenPlanFrame, bool) 
 	}
 	for index := range model.Plans {
 		row := &model.Plans[index]
-		frame.Plans[index] = guirender.TokenPlanRowFrame{
-			Name: row.Name, PrimaryLabel: row.PrimaryLabel, PrimaryValue: row.PrimaryValue,
-			FiveHour: row.FiveHour, Week: row.Week, Month: row.Month,
-			Reset: row.Reset, Status: string(row.Status), PrimaryTone: pixelTokenPlanTone(row.PrimaryStatus),
-			FiveHourTone: pixelTokenPlanTone(row.FiveHourStatus), WeekTone: pixelTokenPlanTone(row.WeekStatus),
-			MonthTone: pixelTokenPlanTone(row.MonthStatus), StatusTone: pixelTokenPlanTone(row.Status),
+		plan := &frame.Plans[index]
+		plan.Name, plan.Status, plan.StatusTone = row.Name, string(row.Status), pixelTokenPlanTone(row.Status)
+		for j, window := range row.Windows {
+			plan.Windows[j] = guirender.TokenPlanWindowFrame{Label: window.Label, Left: window.Left,
+				Reset: window.Reset, Tone: pixelTokenPlanTone(window.Status)}
 		}
 	}
 	return frame, true

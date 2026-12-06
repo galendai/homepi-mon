@@ -48,8 +48,14 @@ const (
 
 // TokenPlanRowFrame is one provider's remaining quota windows.
 type TokenPlanRowFrame struct {
-	Name, PrimaryLabel, PrimaryValue, FiveHour, Week, Month, Reset, Status string
-	PrimaryTone, FiveHourTone, WeekTone, MonthTone, StatusTone             TokenPlanTone
+	Name, Status string
+	StatusTone   TokenPlanTone
+	Windows      [3]TokenPlanWindowFrame
+}
+
+type TokenPlanWindowFrame struct {
+	Label, Left, Reset string
+	Tone               TokenPlanTone
 }
 
 // TokenPlanFrame is comparable so the display can suppress unchanged redraws.

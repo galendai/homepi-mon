@@ -15,7 +15,6 @@ LV_FONT_DECLARE(homepi_balance_font);
 #define SCREEN_H 320
 #define ICON_SCALE 4
 #define ICON_CANVAS_SIZE (HOME_ICON_SIZE * ICON_SCALE)
-#define TOKEN_PLAN_CONTENT_WIDTH 188
 
 enum {
     GUI_TITLE_TEXT,
@@ -85,16 +84,17 @@ typedef struct {
 typedef struct {
     lv_obj_t *card;
     lv_obj_t *name;
-    lv_obj_t *window_row;
-    lv_obj_t *primary_label;
-    lv_obj_t *primary_value;
-    lv_obj_t *five_hour;
-    lv_obj_t *week;
-    lv_obj_t *month;
-    lv_obj_t *reset;
     lv_obj_t *status;
-    lv_obj_t *bar_bg;
-    lv_obj_t *bar_fill;
+    lv_obj_t *status_dot;
+    lv_obj_t *left_heading;
+    lv_obj_t *reset_heading;
+    lv_obj_t *unavailable;
+    struct {
+        lv_obj_t *ring;
+        lv_obj_t *label;
+        lv_obj_t *left;
+        lv_obj_t *reset;
+    } windows[GUI_TOKEN_PLAN_WINDOWS];
 } gui_token_plan_row;
 
 typedef struct {
@@ -152,7 +152,6 @@ struct gui_renderer {
     gui_openclash_row openclash_rows[GUI_OPENCLASH_ROWS];
     lv_color_t icon_pixels[ICON_CANVAS_SIZE * ICON_CANVAS_SIZE];
     gui_text_storage *text;
-    int token_layout;
 };
 
 static gui_renderer *active_renderer;
@@ -317,16 +316,17 @@ static lv_obj_t *make_card(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, in
     return card;
 }
 
-static lv_obj_t *make_meter(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t color)
+static lv_obj_t *make_quota_ring(lv_obj_t *card)
 {
-    lv_obj_t *meter = lv_obj_create(parent);
-    lv_obj_remove_style_all(meter);
-    lv_obj_set_pos(meter, x, y);
-    lv_obj_set_size(meter, w, h);
-    lv_obj_set_style_bg_color(meter, lv_color_hex(color), 0);
-    lv_obj_set_style_bg_opa(meter, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(meter, h / 2, 0);
-    return meter;
+    lv_obj_t *ring = lv_arc_create(card);
+    lv_obj_remove_style_all(ring);
+    lv_obj_set_clickable(ring, false);
+    lv_arc_set_rotation(ring, 270);
+    lv_arc_set_bg_angles(ring, 0, 360);
+    lv_obj_set_style_arc_color(ring, lv_color_hex(0x35434E), LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(ring, false, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(ring, false, LV_PART_INDICATOR);
+    return ring;
 }
 
 static void build_token_plan(gui_renderer *renderer)
@@ -342,70 +342,36 @@ static void build_token_plan(gui_renderer *renderer)
         int32_t y = 48 + (i / 2) * 80;
         gui_token_plan_row *row = &renderer->token_rows[i];
         row->card = make_card(screen, x, y, 218, 72);
-        row->name = make_token_label(row->card, 10, 4, 128, 0xEAF6FF);
-        row->status = make_label(row->card, 140, 3, 58, 18, &lv_font_montserrat_12, 0xAAB6B2, 0);
-        row->window_row = lv_obj_create(row->card);
-        lv_obj_remove_style_all(row->window_row);
-        lv_obj_set_pos(row->window_row, 10, 22);
-        lv_obj_set_size(row->window_row, TOKEN_PLAN_CONTENT_WIDTH, 18);
-        lv_obj_set_scrollable(row->window_row, false);
-        lv_obj_set_flex_flow(row->window_row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(row->window_row, 6, 0);
-        row->primary_label = make_label(row->window_row, 0, 0, 0, 18, &lv_font_montserrat_12, 0xAAB6B2, 0);
-        lv_obj_set_flex_grow(row->primary_label, 1);
-        row->five_hour = make_label(row->window_row, 0, 0, LV_SIZE_CONTENT, 18, &lv_font_montserrat_12, 0xEAF6FF, 0);
-        row->week = make_label(row->window_row, 0, 0, LV_SIZE_CONTENT, 18, &lv_font_montserrat_12, 0xEAF6FF, 0);
-        row->month = make_label(row->window_row, 0, 0, LV_SIZE_CONTENT, 18, &lv_font_montserrat_12, 0xEAF6FF, 0);
-        row->primary_value = make_label(row->card, 10, 40, 94, 30, &lv_font_montserrat_24, 0xEAF6FF, 0);
-        row->reset = make_label(row->card, 104, 46, 94, 18, &lv_font_montserrat_12, 0x7FB3D5, 0);
-        row->bar_bg = make_meter(row->card, 10, 94, TOKEN_PLAN_CONTENT_WIDTH, 5, 0x26353D);
-        row->bar_fill = make_meter(row->card, 10, 94, 0, 5, 0x6FD0B3);
+        row->name = make_label(row->card, 7, 3, 144, 20, &lv_font_montserrat_16, 0xEAF6FF, 0);
+        lv_label_set_long_mode(row->name, LV_LABEL_LONG_MODE_DOTS);
+        row->status = make_label(row->card, 144, 4, 56, 16, &lv_font_montserrat_12, 0xAAB6B2, 0);
         lv_obj_set_style_text_align(row->status, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_style_text_align(row->reset, LV_TEXT_ALIGN_RIGHT, 0);
+        row->status_dot = lv_obj_create(row->card);
+        lv_obj_remove_style_all(row->status_dot);
+        lv_obj_set_pos(row->status_dot, 204, 9);
+        lv_obj_set_size(row->status_dot, 5, 5);
+        lv_obj_set_style_radius(row->status_dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(row->status_dot, LV_OPA_COVER, 0);
+        row->left_heading = make_label(row->card, 101, 0, 42, 16, &lv_font_montserrat_12, 0xAAB6B2, 0);
+        row->reset_heading = make_label(row->card, 144, 0, 65, 16, &lv_font_montserrat_12, 0xAAB6B2, 0);
+        lv_obj_set_style_text_align(row->left_heading, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_align(row->reset_heading, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_text(row->left_heading, "LEFT");
+        lv_label_set_text(row->reset_heading, "RESET IN");
+        row->unavailable = make_label(row->card, 8, 35, 190, 18, &lv_font_montserrat_14, 0xAAB6B2, 0);
+        lv_label_set_text(row->unavailable, "Quota unavailable");
+        for(int j = 0; j < GUI_TOKEN_PLAN_WINDOWS; j++) {
+            row->windows[j].ring = make_quota_ring(row->card);
+            row->windows[j].label = make_label(row->card, 63, 0, 43, 20, &lv_font_montserrat_12, 0xAAB6B2, 0);
+            row->windows[j].left = make_label(row->card, 103, 0, 40, 20, &lv_font_montserrat_12, 0xEAF6FF, 0);
+            row->windows[j].reset = make_label(row->card, 144, 0, 65, 20, &lv_font_montserrat_12, 0xEAF6FF, 0);
+            lv_obj_set_style_text_align(row->windows[j].left, LV_TEXT_ALIGN_RIGHT, 0);
+            lv_obj_set_style_text_align(row->windows[j].reset, LV_TEXT_ALIGN_RIGHT, 0);
+        }
     }
     renderer->token_footer_status = make_label(screen, 16, 296, 310, 18, &lv_font_montserrat_12, 0x73817C, 0);
     renderer->token_page_text = make_label(screen, 340, 296, 124, 18, &lv_font_montserrat_12, 0x96A39E, 1);
     lv_obj_set_style_text_align(renderer->token_page_text, LV_TEXT_ALIGN_RIGHT, 0);
-}
-
-static void configure_token_layout(gui_renderer *renderer, int large)
-{
-    for(int i = 0; i < GUI_TOKEN_PLAN_ROWS; i++) {
-        gui_token_plan_row *row = &renderer->token_rows[i];
-        int32_t x = 16 + (i % 2) * 226;
-        lv_obj_set_y(row->window_row, large ? 30 : 22);
-        const lv_font_t *window_font = large ? &lv_font_montserrat_14 : &lv_font_montserrat_12;
-        lv_obj_t *windows[] = {row->primary_label, row->five_hour, row->week, row->month};
-        for(size_t j = 0; j < sizeof(windows) / sizeof(windows[0]); j++) {
-            lv_obj_set_style_text_font(windows[j], window_font, 0);
-        }
-        if(large) {
-            int32_t y = 48 + (i / 2) * 120;
-            lv_obj_set_pos(row->card, x, y);
-            lv_obj_set_size(row->card, 218, 112);
-            lv_obj_set_style_text_font(row->primary_value, &lv_font_montserrat_40, 0);
-            lv_obj_set_pos(row->primary_value, 10, 48);
-            lv_obj_set_size(row->primary_value, 116, 46);
-            lv_obj_set_style_text_font(row->reset, &lv_font_montserrat_14, 0);
-            lv_obj_set_pos(row->reset, 120, 62);
-            lv_obj_set_size(row->reset, 78, 20);
-            lv_obj_set_hidden(row->bar_bg, false);
-            lv_obj_set_hidden(row->bar_fill, false);
-        } else {
-            int32_t y = 48 + (i / 2) * 80;
-            lv_obj_set_pos(row->card, x, y);
-            lv_obj_set_size(row->card, 218, 72);
-            lv_obj_set_style_text_font(row->primary_value, &lv_font_montserrat_24, 0);
-            lv_obj_set_pos(row->primary_value, 10, 40);
-            lv_obj_set_size(row->primary_value, 94, 30);
-            lv_obj_set_style_text_font(row->reset, &lv_font_montserrat_12, 0);
-            lv_obj_set_pos(row->reset, 104, 46);
-            lv_obj_set_size(row->reset, 94, 18);
-            lv_obj_set_hidden(row->bar_bg, true);
-            lv_obj_set_hidden(row->bar_fill, true);
-        }
-    }
-    renderer->token_layout = large ? 2 : 1;
 }
 
 static int token_percent_value(const char *text)
@@ -654,18 +620,6 @@ static void set_token_label(lv_obj_t *label, const char *text, uint32_t color, i
     lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
 }
 
-static void set_token_metric(lv_obj_t *label, const char *prefix, const char *text,
-                             uint32_t color, int visible)
-{
-    if(!visible) {
-        lv_obj_set_hidden(label, true);
-        return;
-    }
-    lv_obj_set_hidden(label, false);
-    lv_label_set_text_fmt(label, "%s %s", prefix, text);
-    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
-}
-
 int gui_renderer_set_token_plan_text(gui_renderer *renderer, int field, const char *text, size_t length)
 {
     if(renderer == NULL || field < 0 || field >= GUI_TOKEN_PLAN_FIELD_COUNT) return -1;
@@ -691,44 +645,71 @@ int gui_renderer_draw_token_plan(gui_renderer *renderer, int plan_count)
     set_token_label(renderer->token_plan_empty, renderer->text->token_plan[GUI_TOKEN_PLAN_EMPTY],
                     0x73817C, plan_count == 0);
     int large = plan_count > 0 && plan_count <= 4;
-    int layout = large ? 2 : 1;
-    if(renderer->token_layout != layout) configure_token_layout(renderer, large);
     for(int i = 0; i < GUI_TOKEN_PLAN_ROWS; i++) {
-        int visible = i < plan_count;
-        int field = GUI_TOKEN_PLAN_HEADER_FIELDS + i * GUI_TOKEN_PLAN_ROW_FIELDS;
-        int tone = i * 5;
         gui_token_plan_row *row = &renderer->token_rows[i];
-        const char *primary_label = renderer->text->token_plan[field + 1];
-        int primary_five = strncmp(primary_label, "5H", 2) == 0;
-        int primary_week = strncmp(primary_label, "WEEK", 4) == 0;
-        int primary_month = strncmp(primary_label, "MONTH", 5) == 0;
-        lv_obj_set_hidden(row->card, !visible);
-        set_token_label(row->name, renderer->text->token_plan[field], 0xEAF6FF, visible);
-        set_token_label(row->primary_label, primary_label, 0xAAB6B2, visible);
-        set_token_label(row->primary_value, renderer->text->token_plan[field + 2],
-                        token_tone_color(renderer->text->token_plan_tones[tone]), visible);
-        int show_five = visible && !primary_five;
-        int show_week = visible && !primary_week;
-        int show_month = visible && !primary_month;
-        set_token_metric(row->five_hour, "5H", renderer->text->token_plan[field + 3],
-                         token_tone_color(renderer->text->token_plan_tones[tone + 1]), show_five);
-        set_token_metric(row->week, "W", renderer->text->token_plan[field + 4],
-                         token_tone_color(renderer->text->token_plan_tones[tone + 2]), show_week);
-        set_token_metric(row->month, "M", renderer->text->token_plan[field + 5],
-                         token_tone_color(renderer->text->token_plan_tones[tone + 3]), show_month);
-        set_token_metric(row->reset, "R", renderer->text->token_plan[field + 6], 0x7FB3D5, visible);
-        set_token_label(row->status, renderer->text->token_plan[field + 7],
-                        token_tone_color(renderer->text->token_plan_tones[tone + 4]), visible);
-        if(large && visible) {
-            int value = token_percent_value(renderer->text->token_plan[field + 2]);
-            if(value < 0) {
-                lv_obj_set_hidden(row->bar_fill, true);
-            } else {
-                lv_obj_set_hidden(row->bar_fill, false);
-                lv_obj_set_width(row->bar_fill, (TOKEN_PLAN_CONTENT_WIDTH * value) / 100);
-                lv_obj_set_style_bg_color(row->bar_fill,
-                    lv_color_hex(token_tone_color(renderer->text->token_plan_tones[tone])), 0);
-            }
+        lv_obj_set_hidden(row->card, i >= plan_count);
+        if(i >= plan_count) continue;
+        int field = GUI_TOKEN_PLAN_HEADER_FIELDS + i * GUI_TOKEN_PLAN_ROW_FIELDS;
+        int tone = i * GUI_TOKEN_PLAN_ROW_TONES;
+        char (*values)[GUI_TOKEN_PLAN_TEXT_CAPACITY] = &renderer->text->token_plan[field];
+        uint8_t *tones = &renderer->text->token_plan_tones[tone];
+        int count = 0;
+        while(count < GUI_TOKEN_PLAN_WINDOWS && values[2 + 3 * count][0]) count++;
+
+        lv_obj_set_y(row->card, 48 + (i / 2) * (large ? 120 : 80));
+        lv_obj_set_height(row->card, large ? 112 : 72);
+        lv_obj_set_style_text_font(row->name, large ? &lv_font_montserrat_16 : &lv_font_montserrat_12, 0);
+        lv_label_set_text(row->name, values[0]);
+        set_token_label(row->status, values[1], token_tone_color(tones[0]), true);
+        lv_obj_set_style_bg_color(row->status_dot, lv_color_hex(token_tone_color(tones[0])), 0);
+        lv_obj_set_hidden(row->unavailable, count != 0);
+        bool headings = count > 0 && (large || count < 3);
+        lv_obj_set_hidden(row->left_heading, !headings);
+        lv_obj_set_hidden(row->reset_heading, !headings);
+        lv_obj_set_y(row->left_heading, large ? 26 : 17);
+        lv_obj_set_y(row->reset_heading, large ? 26 : 17);
+
+        // Rings run from the outside in, in the same order as the table rows.
+        int diameter = large ? 54 : 40;
+        int width = large ? (count == 3 ? 6 : 8) : (count == 3 ? 4 : 5);
+        int spacing = large ? 20 : 16;
+        int top = large ? 73 - (count * spacing) / 2 : (headings ? 50 : 45) - (count * spacing) / 2;
+        for(int j = 0; j < GUI_TOKEN_PLAN_WINDOWS; j++) {
+            lv_obj_t *ring = row->windows[j].ring;
+            lv_obj_t *label = row->windows[j].label;
+            lv_obj_t *left = row->windows[j].left;
+            lv_obj_t *reset = row->windows[j].reset;
+            bool visible = j < count;
+            lv_obj_set_hidden(ring, !visible);
+            lv_obj_set_hidden(label, !visible);
+            lv_obj_set_hidden(left, !visible);
+            lv_obj_set_hidden(reset, !visible);
+            if(!visible) continue;
+
+            int offset = 2 + 3 * j;
+            int inset = j * (width + 2);
+            int size = diameter - 2 * inset;
+            lv_obj_set_size(ring, size, size);
+            lv_obj_set_pos(ring, (large ? 6 : 13) + inset, (large ? 39 : 24) + inset);
+            uint32_t color = token_tone_color(tones[1 + j]);
+            lv_obj_set_style_arc_width(ring, width, LV_PART_MAIN);
+            lv_obj_set_style_arc_width(ring, width, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(ring, lv_color_hex(color), LV_PART_INDICATOR);
+            int percent = token_percent_value(values[offset + 1]);
+            lv_arc_set_angles(ring, 0, percent > 0 ? (360 * percent + 50) / 100 : 0);
+
+            const lv_font_t *font = large ? &lv_font_montserrat_14 : &lv_font_montserrat_12;
+            int y = top + j * spacing;
+            lv_obj_set_y(label, y);
+            lv_obj_set_y(left, y);
+            lv_obj_set_y(reset, y);
+            lv_obj_set_style_text_font(label, count == 3 ? &lv_font_montserrat_12 : font, 0);
+            lv_obj_set_style_text_font(left, font, 0);
+            lv_obj_set_style_text_font(reset, font, 0);
+            lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+            lv_label_set_text(label, values[offset]);
+            lv_label_set_text(left, values[offset + 1]);
+            lv_label_set_text(reset, values[offset + 2]);
         }
     }
     lv_obj_invalidate(renderer->token_plan_screen);

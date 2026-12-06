@@ -20,9 +20,10 @@ func TestTokenPlanModelPreservesQuotaMeaning(t *testing.T) {
 	vm.SyncedAgo = &age
 	vm.Coding = append(vm.Coding, ui.Card{
 		Name: "Grok", PercentLeft: pct(42), WeeklyOnly: true, Estimated: true,
-		ResetLabel: "RESET 4D", Status: protocol.DisplayOK,
+		WeekReset: "4d 0h", Status: protocol.DisplayOK,
 	})
 
+	vm.Coding[1].FiveHourReset = "2h 0m"
 	model, err := ui.BuildTokenPlanModel(vm)
 	if err != nil {
 		t.Fatal(err)
@@ -31,16 +32,13 @@ func TestTokenPlanModelPreservesQuotaMeaning(t *testing.T) {
 		t.Fatalf("plans=%d", len(model.Plans))
 	}
 	miniMax := model.Plans[1]
-	if miniMax.Name != "MiniMax" || miniMax.PrimaryLabel != "5H LEFT" || miniMax.PrimaryValue != "68%" ||
-		miniMax.FiveHour != "68%" || miniMax.Week != "--" || miniMax.Month != "--" || miniMax.Reset != "2H" ||
-		miniMax.PrimaryStatus != protocol.DisplayOK || miniMax.FiveHourStatus != protocol.DisplayOK ||
-		miniMax.WeekStatus != protocol.DisplayNA {
+	if miniMax.Name != "MiniMax" || len(miniMax.Windows) != 1 ||
+		miniMax.Windows[0] != (ui.TokenPlanWindow{Label: "5H", Left: "68%", Reset: "2h 0m", Status: protocol.DisplayOK}) {
 		t.Fatalf("MiniMax quota changed meaning: %+v", miniMax)
 	}
 	weekly := model.Plans[3]
-	if weekly.Name != "Grok EST" || weekly.PrimaryLabel != "WEEK LEFT" || weekly.PrimaryValue != "42%" ||
-		weekly.PrimaryStatus != protocol.DisplayWarn || weekly.FiveHour != "--" || weekly.Week != "42%" ||
-		weekly.FiveHourStatus != protocol.DisplayNA || weekly.WeekStatus != protocol.DisplayWarn {
+	if weekly.Name != "Grok EST" || len(weekly.Windows) != 1 ||
+		weekly.Windows[0] != (ui.TokenPlanWindow{Label: "Week", Left: "42%", Reset: "4d 0h", Status: protocol.DisplayWarn}) {
 		t.Fatalf("weekly-only quota changed windows: %+v", weekly)
 	}
 	if model.TitleText != "TOKEN PLAN" || model.FooterStatus != "1 ALERTS | SNAPSHOT 1M AGO" || model.PageText != "2/6 AUTO 30S" {
@@ -48,7 +46,7 @@ func TestTokenPlanModelPreservesQuotaMeaning(t *testing.T) {
 	}
 }
 
-func TestTokenPlanModelUsesMonthlyAsLastPrimaryFallback(t *testing.T) {
+func TestTokenPlanModelShowsMonthlyOnly(t *testing.T) {
 	vm := baseModel()
 	vm.HasSnapshot = true
 	vm.Coding = []ui.Card{{Name: "Monthly", MonthPercentLeft: pct(73), Status: protocol.DisplayOK}}
@@ -56,15 +54,13 @@ func TestTokenPlanModelUsesMonthlyAsLastPrimaryFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(model.Plans) != 1 || model.Plans[0].PrimaryLabel != "MONTH LEFT" ||
-		model.Plans[0].PrimaryValue != "73%" || model.Plans[0].PrimaryStatus != protocol.DisplayOK ||
-		model.Plans[0].MonthStatus != protocol.DisplayOK ||
-		model.Plans[0].FiveHour != "--" || model.Plans[0].Week != "--" {
+	if len(model.Plans) != 1 || len(model.Plans[0].Windows) != 1 ||
+		model.Plans[0].Windows[0] != (ui.TokenPlanWindow{Label: "Month", Left: "73%", Reset: "--", Status: protocol.DisplayOK}) {
 		t.Fatalf("monthly-only primary = %+v", model.Plans)
 	}
 }
 
-func TestTokenPlanModelSkipsNegativeWindowsWhenChoosingPrimary(t *testing.T) {
+func TestTokenPlanModelSkipsUnavailableWindows(t *testing.T) {
 	negative, weekly, monthly := -1, 42, 73
 	vm := baseModel()
 	vm.HasSnapshot = true
@@ -75,8 +71,7 @@ func TestTokenPlanModelSkipsNegativeWindowsWhenChoosingPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.Plans[0].PrimaryLabel != "WEEK LEFT" || model.Plans[0].PrimaryValue != "42%" ||
-		model.Plans[0].FiveHour != "--" || model.Plans[0].FiveHourStatus != protocol.DisplayNA {
+	if len(model.Plans[0].Windows) != 1 || model.Plans[0].Windows[0].Left != "42%" || model.Plans[0].Windows[0].Label != "Week" {
 		t.Fatalf("negative 5-hour hid the weekly value: %+v", model.Plans)
 	}
 	vm.Coding = []ui.Card{{
@@ -87,8 +82,7 @@ func TestTokenPlanModelSkipsNegativeWindowsWhenChoosingPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.Plans[0].PrimaryLabel != "MONTH LEFT" || model.Plans[0].PrimaryValue != "73%" ||
-		model.Plans[0].PrimaryStatus != protocol.DisplayOK {
+	if len(model.Plans[0].Windows) != 1 || model.Plans[0].Windows[0].Label != "Month" || model.Plans[0].Windows[0].Left != "73%" {
 		t.Fatalf("negative weekly hid the monthly value: %+v", model.Plans)
 	}
 	vm.Coding = []ui.Card{{
@@ -99,8 +93,7 @@ func TestTokenPlanModelSkipsNegativeWindowsWhenChoosingPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if model.Plans[0].PrimaryLabel != "5H LEFT" || model.Plans[0].PrimaryValue != "--" ||
-		model.Plans[0].PrimaryStatus != protocol.DisplayNA {
+	if len(model.Plans[0].Windows) != 0 {
 		t.Fatalf("fully unavailable primary was fabricated: %+v", model.Plans)
 	}
 }
@@ -195,10 +188,12 @@ func TestAntigravityPoolsRenderIndependently(t *testing.T) {
 			t.Fatalf("Token Plan for %s = %+v, %v", window, model.Plans, err)
 		}
 		first, second := model.Plans[0], model.Plans[1]
-		if first.Name != "AGY Gemini" || first.FiveHour != "84%" || first.Week != "--" ||
-			second.Name != "AGY Claude" || second.PrimaryValue != "32%" ||
-			(window == protocol.WindowWeekly && (second.FiveHour != "--" || second.Week != "32%")) ||
-			(window == protocol.WindowRolling5h && (second.FiveHour != "32%" || second.Week != "--")) {
+		wantLabel := "5H"
+		if window == protocol.WindowWeekly {
+			wantLabel = "Week"
+		}
+		if first.Name != "AGY Gemini" || len(first.Windows) != 1 || first.Windows[0].Label != "5H" || first.Windows[0].Left != "84%" ||
+			second.Name != "AGY Claude" || len(second.Windows) != 1 || second.Windows[0].Left != "32%" || second.Windows[0].Label != wantLabel {
 			t.Fatalf("Token Plan for %s = %+v", window, model.Plans)
 		}
 	}
@@ -249,11 +244,20 @@ func TestAntigravityCombinesFiveHourAndWeeklyOnOneCard(t *testing.T) {
 		t.Fatalf("Token Plan = %+v, %v", model.Plans, err)
 	}
 	row := model.Plans[0]
-	if row.Name != "AGY Gemini" || row.PrimaryLabel != "5H LEFT" || row.PrimaryValue != "84%" ||
-		row.PrimaryStatus != protocol.DisplayOK || row.FiveHour != "84%" || row.FiveHourStatus != protocol.DisplayOK ||
-		row.Week != "45%" || row.WeekStatus != protocol.DisplayWarn || row.Month != "--" ||
-		row.Reset != "3H40M" || row.Status != protocol.DisplayOK {
+	if row.Name != "AGY Gemini" || row.Status != protocol.DisplayOK || len(row.Windows) != 2 ||
+		row.Windows[0] != (ui.TokenPlanWindow{Label: "5H", Left: "84%", Reset: "3h 40m", Status: protocol.DisplayOK}) ||
+		row.Windows[1] != (ui.TokenPlanWindow{Label: "Week", Left: "45%", Reset: "4d 7h", Status: protocol.DisplayWarn}) {
 		t.Fatalf("Token Plan row = %+v", row)
+	}
+	// Missing and elapsed deadlines must stay attached to their own window.
+	noWeeklyReset := snapshot.Clone()
+	noWeeklyReset.Metrics[1].ResetsAt = nil
+	optsLater := opts
+	optsLater.Now = fiveHourReset
+	later, err := ui.BuildTokenPlanModel(ui.Build(noWeeklyReset, optsLater))
+	if err != nil || len(later.Plans) != 1 || len(later.Plans[0].Windows) != 2 ||
+		later.Plans[0].Windows[0].Reset != "now" || later.Plans[0].Windows[1].Reset != "--" {
+		t.Fatalf("independent reset deadlines: %+v, %v", later, err)
 	}
 	compact, err := ui.RenderCompactOverviewString(vm, ui.StyleASCII)
 	if err != nil || !strings.Contains(compact, "AGY Gemini") || !strings.Contains(compact, "84%") || !strings.Contains(compact, "45%") {
@@ -290,8 +294,7 @@ func TestAntigravityCombinesFiveHourAndWeeklyOnOneCard(t *testing.T) {
 		t.Fatalf("weekly-only Token Plan = %+v, %v", weeklyModel.Plans, err)
 	}
 	wrow := weeklyModel.Plans[0]
-	if wrow.PrimaryLabel != "WEEK LEFT" || wrow.PrimaryValue != "0%" || wrow.FiveHour != "--" ||
-		wrow.Week != "0%" || wrow.Status != protocol.DisplayCrit {
+	if len(wrow.Windows) != 1 || wrow.Windows[0] != (ui.TokenPlanWindow{Label: "Week", Left: "0%", Reset: "4d 7h", Status: protocol.DisplayCrit}) || wrow.Status != protocol.DisplayCrit {
 		t.Fatalf("weekly-only row = %+v", wrow)
 	}
 

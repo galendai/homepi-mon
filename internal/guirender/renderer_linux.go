@@ -123,15 +123,23 @@ func (r *lvglRenderer) DrawTokenPlan(frame TokenPlanFrame) error {
 	for index := range frame.PlanCount {
 		row := &frame.Plans[index]
 		field := int(C.GUI_TOKEN_PLAN_HEADER_FIELDS) + index*rowFields
-		values := [...]string{row.Name, row.PrimaryLabel, row.PrimaryValue, row.FiveHour, row.Week, row.Month, row.Reset, row.Status}
-		for offset, value := range values {
-			if err := r.setTokenPlanText(field+offset, value); err != nil {
-				return err
-			}
+		if err := r.setTokenPlanText(field, row.Name); err != nil {
+			return err
 		}
-		tones := [...]TokenPlanTone{row.PrimaryTone, row.FiveHourTone, row.WeekTone, row.MonthTone, row.StatusTone}
-		for offset, tone := range tones {
-			if err := r.setTokenPlanTone(index*5+offset, tone); err != nil {
+		if err := r.setTokenPlanText(field+1, row.Status); err != nil {
+			return err
+		}
+		tone := index * int(C.GUI_TOKEN_PLAN_ROW_TONES)
+		if err := r.setTokenPlanTone(tone, row.StatusTone); err != nil {
+			return err
+		}
+		for j, w := range row.Windows {
+			for k, value := range [...]string{w.Label, w.Left, w.Reset} {
+				if err := r.setTokenPlanText(field+2+3*j+k, value); err != nil {
+					return err
+				}
+			}
+			if err := r.setTokenPlanTone(tone+1+j, w.Tone); err != nil {
 				return err
 			}
 		}
