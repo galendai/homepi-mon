@@ -403,12 +403,14 @@ func (g *providerGroup) toCard(opts BuildOptions) (Card, bool, bool) {
 	card.MonthTotalUsed = formatUsage(g.monthTotal)
 	card.MonthCodeUsed = formatUsage(g.monthCode)
 	if g.monthly != nil {
+		card.MonthReset = quotaResetIn(g.monthly.ResetsAt, opts.Now)
 		if p, ok := g.monthly.Percent(); ok {
 			card.MonthPercentLeft = &p
 		}
 	}
 	// Kimi's MONTH column represents total monthly quota; CODE stays separate.
 	if g.monthTotal != nil {
+		card.MonthReset = quotaResetIn(g.monthTotal.ResetsAt, opts.Now)
 		if p, ok := g.monthTotal.Percent(); ok {
 			card.MonthPercentLeft = &p
 		}
@@ -424,10 +426,14 @@ func (g *providerGroup) toCard(opts BuildOptions) (Card, bool, bool) {
 			card.PercentLeft = &p
 		}
 		rolling := g.primary.Window == protocol.WindowRolling5h
+		if rolling {
+			card.FiveHourReset = quotaResetIn(g.primary.ResetsAt, opts.Now)
+		}
 		card.ResetLabel = ResetLabel(g.primary.ResetsAt, opts.Now, rolling)
 		card.ResetFine = ResetLabelFine(g.primary.ResetsAt, opts.Now, rolling)
 	}
 	if g.weekly != nil {
+		card.WeekReset = quotaResetIn(g.weekly.ResetsAt, opts.Now)
 		if g.primary == nil {
 			card.WeeklyOnly = true
 			if p, ok := g.weekly.Percent(); ok {
@@ -450,6 +456,7 @@ func (g *providerGroup) toCard(opts BuildOptions) (Card, bool, bool) {
 		card.Amount = ""
 		card.ResetLabel = ""
 		card.ResetFine = ""
+		card.FiveHourReset, card.WeekReset, card.MonthReset = "", "", ""
 		switch g.provider {
 		case "antigravity":
 			card.ActionHint = "sign in via Antigravity on " + opts.FallbackNodeLabel

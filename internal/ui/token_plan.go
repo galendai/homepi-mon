@@ -57,18 +57,36 @@ func buildCardPageChrome(vm ViewModel, title string) (cardPageChrome, error) {
 
 // TokenPlanRow contains display-ready quota values for the pixel Token Plan page.
 type TokenPlanRow struct {
-	Name           string
-	PrimaryLabel   string
-	PrimaryValue   string
-	FiveHour       string
-	Week           string
-	Month          string
-	Reset          string
-	PrimaryStatus  protocol.DisplayStatus
-	FiveHourStatus protocol.DisplayStatus
-	WeekStatus     protocol.DisplayStatus
-	MonthStatus    protocol.DisplayStatus
-	Status         protocol.DisplayStatus
+	Name    string
+	Status  protocol.DisplayStatus
+	Windows []TokenPlanWindow
+}
+
+type TokenPlanWindow struct {
+	Label, Left, Reset string
+	Status             protocol.DisplayStatus
+}
+
+// quotaResetIn rounds up to the next displayed minute or hour so a future
+// reset never reads as already due.
+func quotaResetIn(at *time.Time, now time.Time) string {
+	if at == nil {
+		return "--"
+	}
+	d := at.Sub(now)
+	if d <= 0 {
+		return "now"
+	}
+	minutes := int64((d-1)/time.Minute) + 1
+	switch {
+	case minutes < 60:
+		return fmt.Sprintf("%dm", minutes)
+	case minutes < 24*60:
+		return fmt.Sprintf("%dh %dm", minutes/60, minutes%60)
+	default:
+		hours := (minutes + 59) / 60
+		return fmt.Sprintf("%dd %dh", hours/24, hours%24)
+	}
 }
 
 // TokenPlanModel contains secret-free values for the native Token Plan page.
@@ -99,36 +117,29 @@ func BuildTokenPlanModel(vm ViewModel) (TokenPlanModel, error) {
 		if card.WeeklyOnly {
 			fiveHour, week = nil, card.PercentLeft
 		}
-		reset := card.ResetFine
-		if reset == "" {
-			reset = card.ResetLabel
+		row := TokenPlanRow{Name: name, Status: card.Status}
+		for _, w := range []struct {
+			label string
+			left  *int
+			reset string
+		}{
+			{"5H", fiveHour, card.FiveHourReset},
+			{"Week", week, card.WeekReset},
+			{"Month", month, card.MonthReset},
+		} {
+			if card.Status == protocol.DisplayAuth || (w.reset == "" && (w.left == nil || *w.left < 0)) {
+				continue
+			}
+			left := percentLabel(w.left)
+			if len(left) > 4 {
+				return TokenPlanModel{}, fmt.Errorf("token plan: %s quota exceeds card value fields", name)
+			}
+			if w.reset == "" {
+				w.reset = "--"
+			}
+			row.Windows = append(row.Windows, TokenPlanWindow{Label: w.label, Left: left, Reset: w.reset, Status: tokenPlanQuotaStatus(w.left)})
 		}
-		reset = strings.TrimPrefix(sanitize(reset), "RESET ")
-		if reset == "" {
-			reset = "--"
-		}
-		if card.Status == protocol.DisplayAuth {
-			fiveHour, week, month, reset = nil, nil, nil, "--"
-		}
-		fiveHourLabel, weekLabel, monthLabel := percentLabel(fiveHour), percentLabel(week), percentLabel(month)
-		if len(fiveHourLabel) > 4 || len(weekLabel) > 4 || len(monthLabel) > 4 {
-			return TokenPlanModel{}, fmt.Errorf("token plan: %s quota exceeds card value fields", name)
-		}
-		primaryLabel, primaryValue, primaryStatus := "5H LEFT", fiveHourLabel, tokenPlanQuotaStatus(fiveHour)
-		switch {
-		case tokenPlanValueAvailable(fiveHour):
-			primaryLabel, primaryValue, primaryStatus = "5H LEFT", fiveHourLabel, tokenPlanQuotaStatus(fiveHour)
-		case tokenPlanValueAvailable(week):
-			primaryLabel, primaryValue, primaryStatus = "WEEK LEFT", weekLabel, tokenPlanQuotaStatus(week)
-		case tokenPlanValueAvailable(month):
-			primaryLabel, primaryValue, primaryStatus = "MONTH LEFT", monthLabel, tokenPlanQuotaStatus(month)
-		}
-		model.Plans = append(model.Plans, TokenPlanRow{
-			Name: name, PrimaryLabel: primaryLabel, PrimaryValue: primaryValue, PrimaryStatus: primaryStatus,
-			FiveHour: fiveHourLabel, Week: weekLabel, Month: monthLabel,
-			Reset: truncName(reset, 7), FiveHourStatus: tokenPlanQuotaStatus(fiveHour),
-			WeekStatus: tokenPlanQuotaStatus(week), MonthStatus: tokenPlanQuotaStatus(month), Status: card.Status,
-		})
+		model.Plans = append(model.Plans, row)
 	}
 	if len(model.Plans) == 0 {
 		model.PlanEmpty = "NO CODING DATA"
@@ -152,8 +163,4 @@ func tokenPlanQuotaStatus(percent *int) protocol.DisplayStatus {
 	default:
 		return protocol.DisplayOK
 	}
-}
-
-func tokenPlanValueAvailable(percent *int) bool {
-	return percent != nil && *percent >= 0
 }

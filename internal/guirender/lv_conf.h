@@ -26,7 +26,8 @@
 #define LV_USE_THEME_SIMPLE 0
 #define LV_USE_THEME_MONO 0
 
-/* Only the two widgets used by the renderer are required. */
+/* Widgets used by the renderer. */
+#define LV_USE_ARC 1
 #define LV_USE_LABEL 1
 #define LV_LABEL_TEXT_SELECTION 0
 #define LV_LABEL_WAIT_CHAR_COUNT 0

@@ -87,6 +87,8 @@ type Card struct {
 	// on the Phase 3 CODING page; the card layout falls back to ResetLabel
 	// when it is empty.
 	ResetFine string
+	// A nonempty reset cell identifies a reported window, even if its deadline is unknown.
+	FiveHourReset, WeekReset, MonthReset string
 	// Amount is the pre-formatted balance, e.g. "CNY 8.20". Used by API cards.
 	Amount string
 	// Status is the badge printed in the status column.
