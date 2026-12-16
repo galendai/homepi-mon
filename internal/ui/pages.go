@@ -267,17 +267,7 @@ func (r *Router) Update(now time.Time) Page {
 		r.advanceLocked(elapsed)
 	}
 	r.last = now
-	if !r.remoteUntil.IsZero() && !now.Before(r.remoteUntil) {
-		r.remotePage, r.remoteUntil = "", time.Time{}
-	}
-	if r.rotationOverride && !now.Before(r.rotationUntil) {
-		r.rotationOverride = false
-		r.rotationEnabled = true
-		r.rotationInterval = 0
-		if r.remaining > r.config.Dwell[r.page] {
-			r.remaining = r.config.Dwell[r.page]
-		}
-	}
+	r.expireOverridesLocked(now)
 	if r.remotePage != "" {
 		r.paused = true
 		r.displayed = r.remotePage
@@ -286,6 +276,20 @@ func (r *Router) Update(now time.Time) Page {
 	r.paused = r.pageOnly || r.rotationOverride && !r.rotationEnabled
 	r.displayed = r.page
 	return r.page
+}
+
+func (r *Router) expireOverridesLocked(now time.Time) {
+	if !r.remoteUntil.IsZero() && !now.Before(r.remoteUntil) {
+		r.remotePage, r.remoteUntil = "", time.Time{}
+	}
+	if r.rotationOverride && !now.Before(r.rotationUntil) {
+		r.rotationOverride = false
+		r.rotationEnabled = true
+		r.rotationInterval = 0
+		if dwell := r.dwellLocked(r.page); r.remaining > dwell {
+			r.remaining = dwell
+		}
+	}
 }
 
 func (r *Router) Position() (int, int) {
@@ -311,18 +315,88 @@ func (r *Router) SetHomeOnly(now time.Time) {
 func (r *Router) SetPageOnly(page Page, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	index := 0
+	r.setPageOnlyLocked(page, now)
+}
+
+// HoldPage permanently holds page via local physical input until local unlock,
+// an explicit remote rotation command, or process restart. Any active temporary
+// remote page override is cleared immediately.
+func (r *Router) HoldPage(page Page, now time.Time) {
+	r.SetPageOnly(page, now)
+}
+
+// ToggleHold switches between permanent local HOLD and automatic rotation.
+// Unlocking resumes from the currently displayed page (or the configured order
+// if that page is outside it) with a fresh dwell interval. It returns true when
+// HOLD is active after the toggle.
+func (r *Router) ToggleHold(now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.expireOverridesLocked(now)
+
+	holding := r.pageOnly || (r.rotationOverride && !r.rotationEnabled)
+	if holding {
+		if len(r.config.Order) <= 1 {
+			r.remotePage, r.remoteUntil = "", time.Time{}
+			r.last = now
+			return true
+		}
+		target := r.displayed
+		if target == "" {
+			target = r.page
+		}
+		index := -1
+		for i, candidate := range r.config.Order {
+			if candidate == target {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			index = r.index
+			if index < 0 || index >= len(r.config.Order) {
+				index = 0
+			}
+			target = r.config.Order[index]
+		}
+		r.page, r.index, r.displayed = target, index, target
+		r.pageOnly = false
+		r.rotationOverride = false
+		r.rotationEnabled = true
+		r.rotationInterval = 0
+		r.rotationUntil = time.Time{}
+		r.remotePage, r.remoteUntil = "", time.Time{}
+		r.paused = false
+		r.remaining = r.dwellLocked(r.page)
+		r.last = now
+		return false
+	}
+
+	target := r.displayed
+	if target == "" {
+		target = r.page
+	}
+	r.setPageOnlyLocked(target, now)
+	return true
+}
+
+func (r *Router) setPageOnlyLocked(page Page, now time.Time) {
+	index := r.index
+	if index < 0 || index >= len(r.config.Order) {
+		index = 0
+	}
 	for candidateIndex, candidate := range r.config.Order {
 		if candidate == page {
 			index = candidateIndex
 			break
 		}
 	}
-	r.page, r.index, r.remaining = page, index, r.config.Dwell[page]
+	r.page, r.index = page, index
 	r.last, r.paused, r.displayed = now, true, page
 	r.pageOnly, r.rotationEnabled = true, false
 	r.rotationOverride, r.rotationInterval, r.rotationUntil = false, 0, time.Time{}
 	r.remotePage, r.remoteUntil = "", time.Time{}
+	r.remaining = r.dwellLocked(page)
 }
 
 func (r *Router) Dwell() time.Duration {
@@ -414,5 +488,11 @@ func (r *Router) dwellLocked(page Page) time.Duration {
 	if r.rotationOverride && r.rotationEnabled && r.rotationInterval > 0 {
 		return r.rotationInterval
 	}
-	return r.config.Dwell[page]
+	if dwell := r.config.Dwell[page]; dwell > 0 {
+		return dwell
+	}
+	if page == PageHome {
+		return HomeDwell
+	}
+	return OpenClashDwell
 }

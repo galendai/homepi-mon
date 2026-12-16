@@ -122,7 +122,7 @@ Coding 卡片总高度超过标题下的 10 行时按完整卡片划分子页，
 
 ## 8. Kiosk 运行模型
 
-- 应用启动不读取 stdin，不初始化 mouse mode，不访问 evdev/GPIO。
+- 应用启动不读取 stdin，不初始化 mouse mode；支持可选的只读 `evdev` 物理按键监听（仅匹配 `KEY_F13`–`KEY_F17` 切屏设备，无硬件或无权限时静默降级，不阻塞启动）。
 - Phase 1 固定显示 `overview`；数据变化驱动局部状态更新。
 - Phase 1 只绑定一个 `source_node_id`，顶栏显示该主力电脑的用户配置别名；收到其他来源快照时拒绝并记录诊断。
 - Phase 2 允许远端 Web Admin 修改持久 Kiosk 参数，但 Pi 仍不提供本地设置或输入。
@@ -133,7 +133,7 @@ Coding 卡片总高度超过标题下的 10 行时按完整卡片划分子页，
 - 本地维护通过 SSH/systemd 完成，不在 3.5 英寸屏幕上提供退出、设置或调试菜单。
 - Phase 2 Web Admin 只能通过 Module 005 定义的固定 SSH 操作和候选配置校验修改持久参数；
   该部署通道不是 Kiosk 运行时远程控制，也不得接收任意 Shell 输入。
-- 任何意外按键或触摸事件均不得改变页面或终止进程。
+- 任何未注册的意外按键或触摸事件均不得改变页面或终止进程。
 
 ## 9. 启动与恢复
 
@@ -255,3 +255,11 @@ Kiosk unit 必须在 `getty@tty1.service` 完全停止后才启动 display。`Co
 - 协议最多64节点；OPENCLASH 不使用 `+N MORE` 伪称全部可见，而是按稳定名称排序切分为多个10卡子页并显式显示 `OPENCLASH n/m`。当前出口始终以亮色卡片背景标识，不要求每个子页重复该节点卡。
 - 无原生渲染条件、字体缺字或值超宽时，仅 OPENCLASH 回退到 60×20 legacy：顶部子页标签加5行×2列、每半行29 cells 的单行“名称+ping”卡片，同样每子页10卡并显示 `OPENCLASH n/m`。快照超过新鲜度预算时保留最后成功值并显式标记 `STALE`；测速年龄继续来自节点 `checked_at`，不得把旧 history 当作实时探测。原生卡内名称使用14 CJK；C 桥接按实际 glyph 与140px标签宽度验证，缺失 glyph、稀疏 Han 未覆盖或超宽时返回错误并仅让本页回退 legacy。
 - 页面只消费 schema 1.3 的可选 `openclash` 脱敏快照，不读取 secret、订阅 URL 或连接 metadata，也不提供节点切换、UCI 写入或服务重启控件。
+
+## 19. 物理按键控制与低写入加固（2026-12-16）
+
+- Linux 下 `homepi-display run` 通过 `internal/localinput` 自动发现暴露 `KEY_F13`–`KEY_F17`（183–187）的 `/dev/input/event*` 切屏设备（排除触摸屏、`vc4-hdmi` 与关机键设备），对其调用 `EVIOCGRAB` 防止向 `tty1` 泄漏按键，并以 150ms 软件去抖冷却兜底内核 `gpio-key` 5ms 默认防抖。
+- 1–4 号直达键（`KEY_F13`–`KEY_F16`）分别立即切至 `HOME`、`CODING`、`API`、`OPENCLASH` 并永久 `HOLD`（运行期有效，重启恢复配置）；在已锁定页重复按下保持幂等。5 号键（`KEY_F17`）在 `HOLD` 与 `AUTO` 间切换，解锁时重置当前页完整停留倒计时。任意 1–5 号键同时清除当前远程通知与临时远程切页覆盖。
+- 原生四屏右下角统一显示 `n/m AUTO xs` / `n/m HOLD`（含 `HOME` 页，`page_text` 宽度统一为 124 px）；`HOLD` 以高对比琥珀黄（`#F4C542`）显示，`AUTO` 提亮至 `#C7D4CF`。锁定期间 `TOKEN PLAN` / `OPENCLASH` 子页仍按停留时间自动翻页。
+- `homepi-display power-button` 作为独立无网络 root 服务 `homepi-powerkey.service` 运行，仅监听 `shutdown_button` 的 `KEY_POWER`（116），连续按住满 1.5 秒后顺序执行停止 `homepi-display.service`、清黑 `/dev/fb0` 与 `systemctl poweroff`，与非特权 `homepi-display.service` 保持权限隔离。
+- `homepi-display run` 将稳态同 epoch 快照落盘节流至每 5 分钟一次，并在启动后首份更新快照、任意 `SourceEpoch` 变更及 `SIGTERM` 优雅退出时立即刷盘，兼顾 SD 卡低写入与 Web Admin 25 秒部署健康校验。

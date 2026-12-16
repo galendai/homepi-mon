@@ -9,7 +9,7 @@ func TestDietPiUnitSecurityAndRecoveryContract(t *testing.T) {
 	required := []string{
 		"EnvironmentFile=/etc/homepi-display/environment",
 		"ExecStart=/usr/local/bin/homepi-display run",
-		"SupplementaryGroups=video",
+		"SupplementaryGroups=video input",
 		"Conflicts=getty@tty1.service", "After=getty@tty1.service",
 		"StandardInput=null", "TTYPath=/dev/tty1", "Restart=on-failure",
 		"RestartSec=10s", "StartLimitBurst=5", "WantedBy=multi-user.target",
@@ -23,6 +23,24 @@ func TestDietPiUnitSecurityAndRecoveryContract(t *testing.T) {
 		if strings.Contains(SystemdUnit, forbidden) {
 			t.Errorf("unit contains forbidden token material %q", forbidden)
 		}
+	}
+	powerRequired := []string{
+		"ExecStart=/usr/local/bin/homepi-display power-button",
+		"StandardInput=null",
+		"NoNewPrivileges=yes",
+		"PrivateNetwork=yes",
+		"ProtectHome=yes",
+		"ProtectSystem=strict",
+		"WantedBy=multi-user.target",
+	}
+	for _, item := range powerRequired {
+		if !strings.Contains(PowerButtonSystemdUnit, item) {
+			t.Errorf("power unit missing %q", item)
+		}
+	}
+	if !strings.Contains(ButtonsUdevRule, `ATTRS{phys}=="gpio-keys/*"`) ||
+		!strings.Contains(ButtonsUdevRule, `GROUP="homepi-display"`) {
+		t.Fatalf("unexpected udev rule: %q", ButtonsUdevRule)
 	}
 	if !strings.Contains(EnvironmentExample, "chmod 0600") ||
 		!strings.Contains(EnvironmentExample, "HOMEPI_DEVICE_TOKEN=REPLACE_") ||

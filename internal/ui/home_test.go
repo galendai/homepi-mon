@@ -312,3 +312,92 @@ func TestHomeMonitorChoosesCriticalServiceOverBalanceWarning(t *testing.T) {
 		t.Fatalf("balance monitor = %+v", got)
 	}
 }
+
+func TestRouterHoldPageAndToggleHoldBehavior(t *testing.T) {
+	config, err := ui.SelectRotationPages(ui.DefaultRotationConfig(), "HOME,CODING,API,OPENCLASH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Unix(0, 0)
+	router := ui.NewSubsetRouter(config, start)
+
+	// Start in AUTO on HOME, jump to API via local HoldPage.
+	router.HoldPage(ui.PageAPI, start.Add(5*time.Second))
+	if page := router.Update(start.Add(5 * time.Second)); page != ui.PageAPI || router.RotationEnabled() {
+		t.Fatalf("after HoldPage(API): page=%s rotation=%v", page, router.RotationEnabled())
+	}
+	// Idempotent press on API stays held on API forever.
+	router.HoldPage(ui.PageAPI, start.Add(10*time.Second))
+	if page := router.Update(start.Add(2 * time.Hour)); page != ui.PageAPI || router.RotationEnabled() {
+		t.Fatalf("after repeated HoldPage(API): page=%s rotation=%v", page, router.RotationEnabled())
+	}
+
+	// Temporary remote page expires back to locally held API page.
+	router.ShowPage(ui.PageHome, 30*time.Second, start.Add(2*time.Hour))
+	if page := router.Update(start.Add(2*time.Hour + 10*time.Second)); page != ui.PageHome {
+		t.Fatalf("during remote ShowPage: page=%s, want HOME", page)
+	}
+	if page := router.Update(start.Add(2*time.Hour + 35*time.Second)); page != ui.PageAPI || router.RotationEnabled() {
+		t.Fatalf("after remote ShowPage expired: page=%s rotation=%v", page, router.RotationEnabled())
+	}
+
+	// Local HoldPage immediately clears an active remote ShowPage override.
+	router.ShowPage(ui.PageHome, 60*time.Second, start.Add(2*time.Hour+40*time.Second))
+	router.HoldPage(ui.PageOpenClash, start.Add(2*time.Hour+45*time.Second))
+	if page := router.Update(start.Add(2*time.Hour + 45*time.Second)); page != ui.PageOpenClash || router.RotationEnabled() {
+		t.Fatalf("local HoldPage should override remote ShowPage: page=%s rotation=%v", page, router.RotationEnabled())
+	}
+
+	// ToggleHold from HOLD -> AUTO resumes from OPENCLASH with a full 15s dwell.
+	unlockAt := start.Add(3 * time.Hour)
+	if holding := router.ToggleHold(unlockAt); holding {
+		t.Fatal("ToggleHold from HOLD returned holding=true")
+	}
+	if page := router.Update(unlockAt.Add(14 * time.Second)); page != ui.PageOpenClash || !router.RotationEnabled() {
+		t.Fatalf("14s after unlock: page=%s rotation=%v, want OPENCLASH AUTO", page, router.RotationEnabled())
+	}
+	if page := router.Update(unlockAt.Add(15 * time.Second)); page != ui.PageHome {
+		t.Fatalf("15s after unlock: page=%s, want HOME", page)
+	}
+
+	// ToggleHold from AUTO -> HOLD locks the visible page (HOME).
+	lockAt := unlockAt.Add(20 * time.Second)
+	if holding := router.ToggleHold(lockAt); !holding {
+		t.Fatal("ToggleHold from AUTO returned holding=false")
+	}
+	if page := router.Update(lockAt.Add(time.Hour)); page != ui.PageHome || router.RotationEnabled() {
+		t.Fatalf("1h after ToggleHold lock: page=%s rotation=%v, want HOME HOLD", page, router.RotationEnabled())
+	}
+
+	// Single-page order cannot unlock to AUTO.
+	single, err := ui.SelectRotationPages(ui.DefaultRotationConfig(), "OPENCLASH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleRouter := ui.NewSubsetRouter(single, start)
+	singleRouter.HoldPage(ui.PageOpenClash, start)
+	if holding := singleRouter.ToggleHold(start.Add(time.Second)); !holding || singleRouter.RotationEnabled() {
+		t.Fatalf("single-page ToggleHold = %v, rotation=%v", holding, singleRouter.RotationEnabled())
+	}
+}
+
+func TestHomePageTextShowsAutoAndHold(t *testing.T) {
+	autoModel := ui.BuildHomeModel(ui.ViewModel{
+		PageNumber: 1, PageCount: 4, DwellSeconds: 30, RotationEnabled: true,
+	})
+	if autoModel.PageText != "1/4 AUTO 30S" {
+		t.Fatalf("auto PageText = %q, want %q", autoModel.PageText, "1/4 AUTO 30S")
+	}
+	holdModel := ui.BuildHomeModel(ui.ViewModel{
+		PageNumber: 1, PageCount: 4, DwellSeconds: 30, RotationEnabled: false,
+	})
+	if holdModel.PageText != "1/4 HOLD" {
+		t.Fatalf("hold PageText = %q, want %q", holdModel.PageText, "1/4 HOLD")
+	}
+	singleHold := ui.BuildHomeModel(ui.ViewModel{
+		PageNumber: 1, PageCount: 1, DwellSeconds: 30, RotationEnabled: false,
+	})
+	if singleHold.PageText != "1/1 HOLD" {
+		t.Fatalf("single-page hold PageText = %q, want %q", singleHold.PageText, "1/1 HOLD")
+	}
+}

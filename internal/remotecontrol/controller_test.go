@@ -212,6 +212,35 @@ func TestAcceptedNonRefreshFromPreviousProcessBecomesInterrupted(t *testing.T) {
 	}
 }
 
+func TestControllerClearNoticeDismissesActiveRemoteMessage(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	router := ui.NewRouter(ui.DefaultRotationConfig(), now)
+	controller := newController(t, t.TempDir(), router, &now)
+	if controller.ClearNotice() {
+		t.Fatal("ClearNotice returned true with no active notice")
+	}
+	cmd := displayCommand(t, protocol.CommandShowMessage, protocol.MessageCommandParams{
+		Text: "Maintenance soon", Severity: "info", DurationSeconds: 60,
+	}, 1, now)
+	cmd.Priority = protocol.PriorityHigh
+	results := controller.Handle(context.Background(), cmd)
+	if len(results) != 2 || results[1].Status != protocol.CommandExecuted {
+		t.Fatalf("unexpected message results: %+v", results)
+	}
+	if controller.Notice(now) == nil {
+		t.Fatal("expected active remote notice")
+	}
+	if !controller.ClearNotice() {
+		t.Fatal("expected ClearNotice to return true when notice active")
+	}
+	if controller.Notice(now) != nil {
+		t.Fatal("notice remained active after ClearNotice")
+	}
+	if controller.ClearNotice() {
+		t.Fatal("expected second ClearNotice to return false")
+	}
+}
+
 func newController(t *testing.T, dir string, router *ui.Router, now *time.Time) *remotecontrol.Controller {
 	t.Helper()
 	controller, err := remotecontrol.New(remotecontrol.Options{

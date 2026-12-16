@@ -65,6 +65,11 @@ type Options struct {
 	Rand func() float64
 	// CommandHandler validates and applies Phase 4 display commands.
 	CommandHandler CommandHandler
+	// MinPersistInterval throttles steady-state disk writes for the same source
+	// epoch. Zero persists every accepted snapshot immediately. The first newer
+	// snapshot after startup, any source epoch change, and FlushSnapshot always
+	// persist immediately.
+	MinPersistInterval time.Duration
 }
 
 type CommandHandler interface {
@@ -84,6 +89,12 @@ type Client struct {
 	connected bool
 	lastSync  time.Time
 	retryIn   time.Duration
+
+	persistedEpoch   string
+	persistedVersion uint64
+	persistedAt      time.Time
+	persistedThisRun bool
+	dirtySnapshot    *protocol.MetricSnapshot
 
 	changed chan struct{}
 	results chan protocol.CommandResult
@@ -133,6 +144,8 @@ func New(opts Options) (*Client, error) {
 	case err == nil:
 		c.snapshot = snap
 		c.lastSync = snap.GeneratedAt
+		c.persistedEpoch = snap.SourceEpoch
+		c.persistedVersion = snap.SnapshotVersion
 		c.log.Info("loaded last-known-good snapshot", "version", snap.SnapshotVersion)
 	case errors.Is(err, snapstore.ErrNoSnapshot):
 		c.log.Info("no last-known-good snapshot", "reason", err.Error())
@@ -362,6 +375,7 @@ func (c *Client) applySnapshot(payload []byte) bool {
 		return false
 	}
 
+	now := c.now()
 	c.mu.Lock()
 	ok, serr := protocol.Supersedes(c.snapshot, snap)
 	if !ok {
@@ -370,16 +384,71 @@ func (c *Client) applySnapshot(payload []byte) bool {
 		return true
 	}
 	c.snapshot = snap
-	c.lastSync = c.now()
+	c.lastSync = now
+	shouldPersist := c.opts.MinPersistInterval <= 0 ||
+		!c.persistedThisRun ||
+		snap.SourceEpoch != c.persistedEpoch ||
+		now.Sub(c.persistedAt) >= c.opts.MinPersistInterval
+	if !shouldPersist {
+		c.dirtySnapshot = snap
+	}
 	c.mu.Unlock()
 
-	if err := c.opts.Store.Save(snap); err != nil {
-		// A failed persist must not blank the screen: the in-memory snapshot is
-		// already current and the next successful save recovers the file.
-		c.log.Warn("could not persist snapshot", "error", err.Error())
+	if shouldPersist {
+		c.persistSnapshot(snap, now)
 	}
 	c.notify()
 	return true
+}
+
+// FlushSnapshot writes the latest unpersisted snapshot to disk, used during
+// graceful shutdown so throttled steady-state writes are not lost on poweroff.
+func (c *Client) FlushSnapshot() error {
+	c.mu.RLock()
+	snap := c.dirtySnapshot
+	if snap == nil && c.snapshot != nil &&
+		(c.snapshot.SourceEpoch != c.persistedEpoch || c.snapshot.SnapshotVersion != c.persistedVersion) {
+		snap = c.snapshot
+	}
+	c.mu.RUnlock()
+	if snap == nil {
+		return nil
+	}
+	if err := c.opts.Store.Save(snap); err != nil {
+		return err
+	}
+	now := c.now()
+	c.mu.Lock()
+	c.persistedEpoch = snap.SourceEpoch
+	c.persistedVersion = snap.SnapshotVersion
+	c.persistedAt = now
+	c.persistedThisRun = true
+	if c.dirtySnapshot == snap {
+		c.dirtySnapshot = nil
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Client) persistSnapshot(snap *protocol.MetricSnapshot, now time.Time) {
+	if err := c.opts.Store.Save(snap); err != nil {
+		// A failed persist must not blank the screen: the in-memory snapshot is
+		// already current and the next successful save or flush recovers the file.
+		c.mu.Lock()
+		c.dirtySnapshot = snap
+		c.mu.Unlock()
+		c.log.Warn("could not persist snapshot", "error", err.Error())
+		return
+	}
+	c.mu.Lock()
+	c.persistedEpoch = snap.SourceEpoch
+	c.persistedVersion = snap.SnapshotVersion
+	c.persistedAt = now
+	c.persistedThisRun = true
+	if c.dirtySnapshot == snap {
+		c.dirtySnapshot = nil
+	}
+	c.mu.Unlock()
 }
 
 func nextFailureCount(previous int, healthySession bool) int {

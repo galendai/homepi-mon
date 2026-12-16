@@ -17,7 +17,7 @@ StartLimitBurst=5
 Type=simple
 User=homepi-display
 Group=homepi-display
-SupplementaryGroups=video
+SupplementaryGroups=video input
 EnvironmentFile=/etc/homepi-display/environment
 ExecStart=/usr/local/bin/homepi-display run
 WorkingDirectory=/var/lib/homepi-display
@@ -56,4 +56,35 @@ HOMEPI_HOME_ONLY=false
 # Optional startup modes for displays advertising rotation-env-v1. Enable one.
 # HOMEPI_ROTATION_PAGES=API,HOME,OPENCLASH
 # HOMEPI_PAGE_LOCK=OPENCLASH
+`
+
+// PowerButtonSystemdUnit runs the isolated GPIO power-button listener that
+// requires a 1.5s continuous hold before stopping the kiosk, blanking the
+// framebuffer and calling systemctl poweroff. It has no network access and
+// stays separate from the unprivileged homepi-display service.
+const PowerButtonSystemdUnit = `[Unit]
+Description=HomePi Monitor safe power-off button listener
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/homepi-display power-button
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
+`
+
+// ButtonsUdevRule optionally narrows input access to gpio-keys devices only
+// when operators prefer per-device ownership over SupplementaryGroups=input.
+const ButtonsUdevRule = `SUBSYSTEM=="input", KERNEL=="event*", ATTRS{phys}=="gpio-keys/*", MODE="0640", GROUP="homepi-display"
 `
