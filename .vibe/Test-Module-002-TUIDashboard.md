@@ -644,3 +644,14 @@ TTY 均为 20×60，五页实际 framebuffer 为 480×320 RGB565 / stride 960，
 - ARM64 LVGL 的 RGB565 像素验证确认币种与数字之间有 8 px 空白。`¥ 19.99` 的数字为报警红色，`¥ 20.00` 的数字为青绿色，两张卡片的 ¥ 都为灰色。另覆盖人民币负数、零余额、美元、估算值、空卡和八卡布局。[边界预览](evidence/API-BALANCE-Threshold-Preview.png)
 - 上海时间 22:42，`pi-kiosk` 已运行 `1cb8294-api-balance-color-local` 并执行展示命令 42。实机上 DeepSeek 和 Kimi 的余额均高于门槛，数字均为青绿色。标题和两张完整卡片与原生渲染逐像素一致。`make check` 及 Linux/ARM64 显示模块测试通过。
 - 安装文件和运行进程的 SHA-256 均为 `72b3e6698584ba5d71d105e537bd17d8ce9b7d9f705e133a232835af2b8066e0`，显示服务为 `active/running`，自动重启 0 次。上一版备份在 `/usr/local/bin/homepi-display.pre-api-balance-color-20261126T144148Z-7c18a116f61b`。
+
+## 37. 物理按键控制、安全关机与低写入加固实机验收（2026-12-17）
+
+- 变更范围：`internal/localinput`（Linux `evdev` 能力位匹配、`EVIOCGRAB` 防 `tty1` 泄漏、150 ms 每键软件去抖、1.5 s 连续长按关机检测）、`internal/ui`（`HoldPage` / `ToggleHold` 永久锁定与 `HOME` 页 `AUTO / HOLD` 对齐）、`internal/remotecontrol`（`ClearNotice`）、`internal/guirender/bridge.c`（四屏 `HOLD` 琥珀黄 `#F4C542` 与 `AUTO` `#C7D4CF` 提亮、`HOME` 页脚宽度统一至 `124 px`）、`internal/syncclient`（5 分钟稳态落盘节流与 `FlushSnapshot`）、`cmd/homepi-display`（主循环即时唤醒、`power-button` / `power-unit` 子命令）与 `internal/kioskunit`（`SupplementaryGroups=video input`、`homepi-powerkey.service`、`90-homepi-buttons.rules`）。
+- 本地验证：`make check`、`go test -race ./...`、`make build`、`GOOS=linux GOARCH=arm64 go vet ./...`、`GOOS=linux GOARCH=arm GOARM=7 go vet ./...` 与 `scripts/build-display-gui.sh dist/homepi-display-gui-linux-arm64` 全部通过。
+- 实机部署与硬件验收（Raspberry Pi 3B+ / Debian 12 Bookworm / `linux/arm64`）：
+  - 安装文件 SHA-256：`2a38637ded0daa27d933c1b98e227fc7c50c93aba7a8653ed8a564926d4df318`，部署前旧二进制、`config.txt`、`fstab` 与 systemd unit 备份于 `/var/lib/homepi-display/backups/pre-buttons-20261217-091852`。
+  - `/boot/firmware/config.txt` 加载 5 路 `dtoverlay=gpio-key`（`GPIO 5/6/13/19/26` → `KEY_F13..KEY_F17`）与 1 路 `dtoverlay=gpio-shutdown,gpio_pin=21,active_low=1,gpio_pull=up,debounce=100`；6 路均位于 `Pin 29–40` 安全区，`pinctrl` 核实全部高电平上拉无粘连。
+  - `homepi-display.service` 自动绑定全部 5 颗切屏按键（`event0`–`event4`，`grabbed=true`），排除触摸屏、`vc4-hdmi` 与关机键；`homepi-powerkey.service` 独立绑定 `soc:shutdown_button@15`（`event5`，`grabbed=false`，`hold=1.5s`）。
+  - 用户实操确认：红/黄/绿/蓝四键即时切换 `HOME / TOKEN PLAN / API BALANCE / OPENCLASH` 并永久锁定显示亮黄色 `HOLD`；白键在 `HOLD` 与 `AUTO` 间切换；短按黑键不触发关机；连续长按黑键 1.5 秒后顺序停止 `homepi-display.service`（优雅刷盘保存快照 `version=30971`）、清黑 `/dev/fb0` 并安全停机；拨开电源开关重新开机后双服务均 `active`，自动加载最新快照。
+  - 降写加固与供电：`swapon --show` 为空（已停用并移除 `/var/swap`）；`/boot/firmware` 在 `/etc/fstab` 与实机挂载均为 `ro,noatime`；`vcgencmd get_throttled=0x0`。

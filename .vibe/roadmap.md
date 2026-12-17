@@ -24,3 +24,4 @@
 - 允许列表内的本机 CLI 与 Web Admin 远程显示控制（切页、轮播、刷新、通知及持久幂等队列）
 - 迁移至 Vibe Lean v3 工作流并完成公开仓库全量 Git 历史环境隐私清洗
 - Google Antigravity 双池配额接入（`AGY Gemini` / `AGY Claude`，改用官方 `agy usage --json` 主动采集）与原生 `TOKEN PLAN` 超 6 卡自动分页
+- 树莓派物理按键控制与低写入关机加固（`Pin 29–40` 五键直达永久 `HOLD` + `AUTO/HOLD` 切换、四屏亮黄 `HOLD` 提示、独立 `homepi-powerkey` 1.5 秒长按黑屏安全关机、5 分钟快照落盘节流、停用 swap 与 `/boot/firmware` 只读挂载）
