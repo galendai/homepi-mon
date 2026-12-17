@@ -655,3 +655,9 @@ TTY 均为 20×60，五页实际 framebuffer 为 480×320 RGB565 / stride 960，
   - `homepi-display.service` 自动绑定全部 5 颗切屏按键（`event0`–`event4`，`grabbed=true`），排除触摸屏、`vc4-hdmi` 与关机键；`homepi-powerkey.service` 独立绑定 `soc:shutdown_button@15`（`event5`，`grabbed=false`，`hold=1.5s`）。
   - 用户实操确认：红/黄/绿/蓝四键即时切换 `HOME / TOKEN PLAN / API BALANCE / OPENCLASH` 并永久锁定显示亮黄色 `HOLD`；白键在 `HOLD` 与 `AUTO` 间切换；短按黑键不触发关机；连续长按黑键 1.5 秒后顺序停止 `homepi-display.service`（优雅刷盘保存快照 `version=30971`）、清黑 `/dev/fb0` 并安全停机；拨开电源开关重新开机后双服务均 `active`，自动加载最新快照。
   - 降写加固与供电：`swapon --show` 为空（已停用并移除 `/var/swap`）；`/boot/firmware` 在 `/etc/fstab` 与实机挂载均为 `ro,noatime`；`vcgencmd get_throttled=0x0`。
+
+## 38. TOKEN PLAN 同心环按周期区分配色与预警覆盖（2026-12-17）
+
+- 变更范围：`internal/guirender/bridge.c`、`UI-Spec-001-ASCII-Design.md` 与 `Module-Spec-002-TUIDashboard.md`。健康态（`>50%`）按周期全局区分冷色：`5H` 翠绿 `#4CE07A`、`WK` 天蓝 `#4DA3FF`、`MO` 亮紫 `#C084FC`（余量百分比保持 `#EAF6FF`）；预警态（`20%–50%`）由 `#F5B041`、严重态（`<20%`）由 `#FF5C6C` 覆盖对应圆弧、标签及百分比数字；空白底轨加深至 `#283540`。
+- 本地验证：`make check`、`go test -race ./...`、`make build` 与 `scripts/build-display-gui.sh dist/homepi-display-gui-linux-arm64` 全部通过。
+- 实机部署与肉眼验收（DietPi `linux/arm64`）：新二进制 SHA-256 `3d9791d623a0836df7267e56ca031c508666085cbff48fe05761d9ad03cb9fe3`，旧二进制备份于 `/var/lib/homepi-display/backups/pre-ring-colors-20261217-095318`；`homepi-display.service`（`NRestarts=0`，5 颗物理按键全部 `grabbed=true`）与 `homepi-powerkey.service` 均为 `active`，`/boot/firmware` 保持 `ro`，`vcgencmd get_throttled=0x0`。用户在 3.5 寸实屏按下黄色切屏键目测确认内外圈颜色清晰可辨。
