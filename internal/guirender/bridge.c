@@ -276,8 +276,8 @@ static void build_home(gui_renderer *renderer)
     lv_label_set_recolor(renderer->high_low_text, true);
     renderer->weather_detail = make_label(screen, info_x, 0, info_width, 18, &lv_font_montserrat_12, 0x96A7A3, 0);
 
-    renderer->footer_status = make_label(screen, 16, 292, 330, 18, &lv_font_montserrat_12, 0x73817C, 0);
-    renderer->page_text = make_label(screen, 386, 292, 78, 18, &lv_font_montserrat_12, 0x96A39E, 1);
+    renderer->footer_status = make_label(screen, 16, 292, 310, 18, &lv_font_montserrat_12, 0x73817C, 0);
+    renderer->page_text = make_label(screen, 340, 292, 124, 18, &lv_font_montserrat_12, 0xC7D4CF, 1);
     lv_obj_set_style_text_align(renderer->page_text, LV_TEXT_ALIGN_RIGHT, 0);
 }
 
@@ -538,6 +538,13 @@ int gui_renderer_set_home_text(gui_renderer *renderer, int field, const char *te
     return copy_text(renderer->text->home[field], GUI_HOME_TEXT_CAPACITY, text, length);
 }
 
+static void set_page_mode_label(lv_obj_t *label, const char *text)
+{
+    uint32_t color = (text != NULL && strstr(text, "HOLD") != NULL) ? 0xF4C542 : 0xC7D4CF;
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+}
+
 static void draw_home_monitor(gui_renderer *renderer, int tone)
 {
     const char *name = renderer->text->home[GUI_MONITOR_SOURCE];
@@ -592,7 +599,7 @@ void gui_renderer_draw_home(gui_renderer *renderer, int monitor_tone)
     draw_home_monitor(renderer, monitor_tone);
     lv_label_set_text(renderer->header_status, renderer->text->home[GUI_HEADER_STATUS]);
     lv_label_set_text(renderer->footer_status, renderer->text->home[GUI_FOOTER_STATUS]);
-    lv_label_set_text(renderer->page_text, renderer->text->home[GUI_PAGE_TEXT]);
+    set_page_mode_label(renderer->page_text, renderer->text->home[GUI_PAGE_TEXT]);
     lv_obj_invalidate(renderer->home);
     lv_refr_now(renderer->display);
 }
@@ -641,7 +648,7 @@ int gui_renderer_draw_token_plan(gui_renderer *renderer, int plan_count)
     lv_label_set_text(renderer->token_title, renderer->text->token_plan[GUI_TOKEN_TITLE_TEXT]);
     lv_label_set_text(renderer->token_header_status, renderer->text->token_plan[GUI_TOKEN_HEADER_STATUS]);
     lv_label_set_text(renderer->token_footer_status, renderer->text->token_plan[GUI_TOKEN_FOOTER_STATUS]);
-    lv_label_set_text(renderer->token_page_text, renderer->text->token_plan[GUI_TOKEN_PAGE_TEXT]);
+    set_page_mode_label(renderer->token_page_text, renderer->text->token_plan[GUI_TOKEN_PAGE_TEXT]);
     set_token_label(renderer->token_plan_empty, renderer->text->token_plan[GUI_TOKEN_PLAN_EMPTY],
                     0x73817C, plan_count == 0);
     int large = plan_count > 0 && plan_count <= 4;
@@ -739,7 +746,7 @@ int gui_renderer_draw_api_usage(gui_renderer *renderer, int row_count)
     lv_label_set_text(renderer->api_title, renderer->text->api_usage[GUI_API_TITLE_TEXT]);
     lv_label_set_text(renderer->api_header_status, renderer->text->api_usage[GUI_API_HEADER_STATUS]);
     lv_label_set_text(renderer->api_footer_status, renderer->text->api_usage[GUI_API_FOOTER_STATUS]);
-    lv_label_set_text(renderer->api_page_text, renderer->text->api_usage[GUI_API_PAGE_TEXT]);
+    set_page_mode_label(renderer->api_page_text, renderer->text->api_usage[GUI_API_PAGE_TEXT]);
     set_token_label(renderer->api_empty, renderer->text->api_usage[GUI_API_EMPTY], 0x73817C, row_count == 0);
     for(int i = 0; i < GUI_API_USAGE_ROWS; i++) {
         int visible = i < row_count;
@@ -953,7 +960,7 @@ int gui_renderer_draw_openclash(gui_renderer *renderer, int row_count)
     lv_label_set_text(renderer->openclash_title, renderer->text->openclash[GUI_OPENCLASH_TITLE_TEXT]);
     lv_label_set_text(renderer->openclash_header_status, renderer->text->openclash[GUI_OPENCLASH_HEADER_STATUS]);
     lv_label_set_text(renderer->openclash_footer_status, renderer->text->openclash[GUI_OPENCLASH_FOOTER_STATUS]);
-    lv_label_set_text(renderer->openclash_page_text, renderer->text->openclash[GUI_OPENCLASH_PAGE_TEXT]);
+    set_page_mode_label(renderer->openclash_page_text, renderer->text->openclash[GUI_OPENCLASH_PAGE_TEXT]);
     lv_label_set_text(renderer->openclash_subpage, renderer->text->openclash[GUI_OPENCLASH_SUBPAGE_TEXT]);
     set_token_label(renderer->openclash_empty, renderer->text->openclash[GUI_OPENCLASH_EMPTY],
                     0x73817C, row_count == 0);

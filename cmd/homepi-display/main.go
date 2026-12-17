@@ -1,8 +1,9 @@
 // Command homepi-display is the Raspberry Pi kiosk.
 //
-// It is a strictly output-only program: it never reads stdin, never enables
-// mouse reporting and registers no key bindings, so the target device works
-// with no keyboard and no touch panel (ADR-008). Local maintenance happens over
+// It never reads stdin and never enables mouse reporting so the target device
+// works with no keyboard and no touch panel (ADR-008). On Linux, optional
+// physical GPIO/evdev buttons (KEY_F13..KEY_F17) are discovered fail-open for
+// direct page locking and rotation toggling. Local maintenance happens over
 // SSH, not on the 3.5 inch screen.
 package main
 
@@ -24,6 +25,7 @@ import (
 	"github.com/galendai/homepi-mon/internal/buildinfo"
 	"github.com/galendai/homepi-mon/internal/displayconfig"
 	"github.com/galendai/homepi-mon/internal/kioskunit"
+	"github.com/galendai/homepi-mon/internal/localinput"
 	"github.com/galendai/homepi-mon/internal/pihealth"
 	"github.com/galendai/homepi-mon/internal/protocol"
 	"github.com/galendai/homepi-mon/internal/remotecontrol"
@@ -56,8 +58,13 @@ func run(args []string) error {
 			return displayConfig(args[1:])
 		case "run":
 			return kiosk(args[1:])
+		case "power-button":
+			return powerButton(args[1:])
 		case "service-unit":
 			fmt.Print(kioskunit.SystemdUnit)
+			return nil
+		case "power-unit":
+			fmt.Print(kioskunit.PowerButtonSystemdUnit)
 			return nil
 		case "environment-example":
 			fmt.Print(kioskunit.EnvironmentExample)
@@ -76,6 +83,7 @@ func usage() {
 
 Usage:
   %s run     [flags]   run the kiosk display
+  %s power-button      run the isolated 1.5s-hold safe shutdown listener
   %s doctor  [flags]   print a redacted diagnostic summary
   %s preview --snapshot PATH [--layout compact|current] [--style rich|ascii]
                        replay a local snapshot without starting the kiosk
@@ -84,12 +92,13 @@ Usage:
   %s config capabilities  report rotation env support and the renderer
   %s config home-image-capability  report custom image support on GUI builds
   %s service-unit      print the DietPi systemd unit
+  %s power-unit        print the isolated DietPi power-button systemd unit
   %s environment-example
                        print the 0600 environment-file template
   %s --version         print version information
 
 The kiosk never reads stdin and offers no on-screen controls.
-`, binaryName, buildinfo.Short(), binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName)
+`, binaryName, buildinfo.Short(), binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName, binaryName)
 }
 
 func displayConfig(args []string) error {
@@ -312,8 +321,11 @@ func kiosk(args []string) error {
 	client, err := syncclient.New(syncclient.Options{
 		BaseURL: f.baseURL, DeviceID: f.deviceID, Token: f.token,
 		Binding: binding, Store: store,
-		HTTPClient:    httpClient,
-		ClientVersion: buildinfo.Version, Logger: log, CommandHandler: controller,
+		HTTPClient:         httpClient,
+		ClientVersion:      buildinfo.Version,
+		Logger:             log,
+		CommandHandler:     controller,
+		MinPersistInterval: 5 * time.Minute,
 	})
 	if err != nil {
 		return err
@@ -343,21 +355,27 @@ func kiosk(args []string) error {
 
 	controller.SnapshotApplied(client.Snapshot())
 	go client.Run(ctx)
+	actions := localinput.WatchButtons(ctx, log)
 
 	health := pihealth.NewReader()
 	// Prime the CPU sampler so the first displayed figure is a real average.
 	_ = health.Read()
 
-	return loop(ctx, client, display, health, f.nodeID, router, controller)
+	err = loop(ctx, client, display, health, f.nodeID, router, controller, actions, log)
+	if flushErr := client.FlushSnapshot(); flushErr != nil {
+		log.Warn("could not flush last-known-good snapshot on exit", "error", flushErr.Error())
+	}
+	return err
 }
 
 // loop redraws only when something visible changes: a new snapshot, a
-// connection state change, the local minute, or a health sample. MOD-002 6
-// caps normal redraws at 2 FPS and forbids timer-driven repainting of
-// unchanged content.
+// connection state change, a local physical button press, the local minute, or
+// a health sample. MOD-002 6 caps normal redraws at 2 FPS and forbids
+// timer-driven repainting of unchanged content.
 func loop(ctx context.Context, client *syncclient.Client, screen kioskScreen,
 	health *pihealth.Reader, nodeID string, router *ui.Router,
-	controller *remotecontrol.Controller) error {
+	controller *remotecontrol.Controller, actions <-chan localinput.Action,
+	log *slog.Logger) error {
 
 	const (
 		// coalesce merges a burst of updates into one repaint (MOD-002 6).
@@ -410,6 +428,15 @@ func loop(ctx context.Context, client *syncclient.Client, screen kioskScreen,
 		select {
 		case <-ctx.Done():
 			return nil
+		case action, ok := <-actions:
+			if !ok {
+				actions = nil
+				continue
+			}
+			applyLocalAction(action, router, controller, time.Now(), log)
+			if err := draw(); err != nil {
+				return err
+			}
 		case <-ticker.C:
 			if err := draw(); err != nil {
 				return err
@@ -419,6 +446,13 @@ func loop(ctx context.Context, client *syncclient.Client, screen kioskScreen,
 			timer := time.NewTimer(coalesce)
 			select {
 			case <-timer.C:
+			case action, ok := <-actions:
+				timer.Stop()
+				if !ok {
+					actions = nil
+				} else {
+					applyLocalAction(action, router, controller, time.Now(), log)
+				}
 			case <-ctx.Done():
 				timer.Stop()
 				return nil
@@ -427,6 +461,25 @@ func loop(ctx context.Context, client *syncclient.Client, screen kioskScreen,
 			if err := draw(); err != nil {
 				return err
 			}
+		}
+	}
+}
+
+func applyLocalAction(action localinput.Action, router *ui.Router,
+	controller *remotecontrol.Controller, now time.Time, log *slog.Logger) {
+	if controller != nil {
+		controller.ClearNotice()
+	}
+	switch action.Kind {
+	case localinput.ActionHoldPage:
+		router.HoldPage(action.Page, now)
+		if log != nil {
+			log.Info("local button held page", "page", action.Page, "code", action.Code)
+		}
+	case localinput.ActionToggleHold:
+		holding := router.ToggleHold(now)
+		if log != nil {
+			log.Info("local button toggled hold", "holding", holding, "code", action.Code)
 		}
 	}
 }

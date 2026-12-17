@@ -189,6 +189,18 @@ func (c *Controller) Notice(now time.Time) *ui.RemoteNotice {
 	}
 }
 
+// ClearNotice dismisses any active remote notice immediately, used when a
+// local physical button press takes over the screen.
+func (c *Controller) ClearNotice() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.notice == nil {
+		return false
+	}
+	c.notice = nil
+	return true
+}
+
 func (c *Controller) transientFailure(command protocol.DisplayCommand, code string) protocol.CommandResult {
 	now := c.now().UTC()
 	return protocol.CommandResult{

@@ -43,7 +43,7 @@ func BuildHomeModel(vm ViewModel) HomeModel {
 		Monitor:         homeMonitor(vm),
 		HeaderStatus:    string(vm.Link),
 		FooterStatus:    "SNAPSHOT --",
-		PageText:        fmt.Sprintf("%d/%d", vm.PageNumber, vm.PageCount),
+		PageText:        homePageText(vm),
 	}
 	if vm.SyncedAgo != nil {
 		model.FooterStatus = "SNAPSHOT " + shortDuration(*vm.SyncedAgo) + " AGO"
@@ -95,6 +95,23 @@ func BuildHomeModel(vm ViewModel) HomeModel {
 		model.WeatherDetail = strings.Join(detail, "    ")
 	}
 	return model
+}
+
+func homePageText(vm ViewModel) string {
+	if text := strings.TrimLeft(compactRotationLabel(vm), " |"); text != "" {
+		return text
+	}
+	number, count := vm.PageNumber, vm.PageCount
+	if number <= 0 {
+		number = 1
+	}
+	if count <= 0 {
+		count = 1
+	}
+	if !vm.RotationEnabled {
+		return fmt.Sprintf("%d/%d HOLD", number, count)
+	}
+	return fmt.Sprintf("%d/%d", number, count)
 }
 
 func (vm ViewModel) homeBody() []string {
