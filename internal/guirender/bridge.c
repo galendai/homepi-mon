@@ -323,7 +323,7 @@ static lv_obj_t *make_quota_ring(lv_obj_t *card)
     lv_obj_set_clickable(ring, false);
     lv_arc_set_rotation(ring, 270);
     lv_arc_set_bg_angles(ring, 0, 360);
-    lv_obj_set_style_arc_color(ring, lv_color_hex(0x35434E), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ring, lv_color_hex(0x283540), LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(ring, false, LV_PART_MAIN);
     lv_obj_set_style_arc_rounded(ring, false, LV_PART_INDICATOR);
     return ring;
@@ -616,6 +616,33 @@ static uint32_t token_tone_color(int tone)
     }
 }
 
+static uint32_t token_window_color(const char *label, int tone)
+{
+    switch(tone) {
+        case GUI_TONE_WARNING: return 0xF5B041;
+        case GUI_TONE_CRITICAL: return 0xFF5C6C;
+        case GUI_TONE_MUTED: return 0x73817C;
+        case GUI_TONE_INFO: return 0x7FB3D5;
+        default: break;
+    }
+    if(label != NULL) {
+        if(strcmp(label, "5H") == 0) return 0x4CE07A;
+        if(strcmp(label, "WK") == 0) return 0x4DA3FF;
+        if(strcmp(label, "MO") == 0) return 0xC084FC;
+    }
+    return 0x4CE07A;
+}
+
+static uint32_t token_window_value_color(int tone)
+{
+    switch(tone) {
+        case GUI_TONE_WARNING: return 0xF5B041;
+        case GUI_TONE_CRITICAL: return 0xFF5C6C;
+        case GUI_TONE_MUTED: return 0x73817C;
+        default: return 0xEAF6FF;
+    }
+}
+
 static void set_token_label(lv_obj_t *label, const char *text, uint32_t color, int visible)
 {
     if(!visible) {
@@ -667,8 +694,10 @@ int gui_renderer_draw_token_plan(gui_renderer *renderer, int plan_count)
         lv_obj_set_height(row->card, large ? 112 : 72);
         lv_obj_set_style_text_font(row->name, large ? &lv_font_montserrat_16 : &lv_font_montserrat_12, 0);
         lv_label_set_text(row->name, values[0]);
-        set_token_label(row->status, values[1], token_tone_color(tones[0]), true);
-        lv_obj_set_style_bg_color(row->status_dot, lv_color_hex(token_tone_color(tones[0])), 0);
+        uint32_t card_status_color = tones[0] == GUI_TONE_WARNING ? 0xF5B041
+            : (tones[0] == GUI_TONE_CRITICAL ? 0xFF5C6C : token_tone_color(tones[0]));
+        set_token_label(row->status, values[1], card_status_color, true);
+        lv_obj_set_style_bg_color(row->status_dot, lv_color_hex(card_status_color), 0);
         lv_obj_set_hidden(row->unavailable, count != 0);
         bool headings = count > 0 && (large || count < 3);
         lv_obj_set_hidden(row->left_heading, !headings);
@@ -698,7 +727,9 @@ int gui_renderer_draw_token_plan(gui_renderer *renderer, int plan_count)
             int size = diameter - 2 * inset;
             lv_obj_set_size(ring, size, size);
             lv_obj_set_pos(ring, (large ? 6 : 13) + inset, (large ? 39 : 24) + inset);
-            uint32_t color = token_tone_color(tones[1 + j]);
+            int window_tone = tones[1 + j];
+            uint32_t color = token_window_color(values[offset], window_tone);
+            uint32_t value_color = token_window_value_color(window_tone);
             lv_obj_set_style_arc_width(ring, width, LV_PART_MAIN);
             lv_obj_set_style_arc_width(ring, width, LV_PART_INDICATOR);
             lv_obj_set_style_arc_color(ring, lv_color_hex(color), LV_PART_INDICATOR);
@@ -714,6 +745,7 @@ int gui_renderer_draw_token_plan(gui_renderer *renderer, int plan_count)
             lv_obj_set_style_text_font(left, font, 0);
             lv_obj_set_style_text_font(reset, font, 0);
             lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+            lv_obj_set_style_text_color(left, lv_color_hex(value_color), 0);
             lv_label_set_text(label, values[offset]);
             lv_label_set_text(left, values[offset + 1]);
             lv_label_set_text(reset, values[offset + 2]);
