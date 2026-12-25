@@ -22,9 +22,14 @@ type observation struct {
 
 type quota struct {
 	Percent *decimal.Decimal
-	Reset   time.Time
+	Reset   *time.Time
 	Window  protocol.Window
 }
+
+// maxRemainingFraction accepts modest upstream overshoot or bonus quota (such
+// as 1.00525 reported by agy 1.6.4) while still catching a schema change to
+// 0..100 percentages. Values in (1, maxRemainingFraction] are clamped to 1.
+var maxRemainingFraction = big.NewRat(2, 1)
 
 var quotaBuckets = map[string]protocol.Window{
 	"gemini-5h":     protocol.WindowRolling5h,
@@ -98,9 +103,17 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 			if json.Unmarshal(raw, &b) != nil {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota bucket")
 			}
-			reset, err := time.Parse(time.RFC3339Nano, b.Reset)
+			var resetPtr *time.Time
+			if b.Reset != "" {
+				reset, err := time.Parse(time.RFC3339Nano, b.Reset)
+				if err != nil || reset.IsZero() {
+					return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota fraction or reset time")
+				}
+				utc := reset.UTC()
+				resetPtr = &utc
+			}
 			fraction, ok := remainingFraction(b.Remaining)
-			if err != nil || reset.IsZero() || !ok {
+			if !ok {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota fraction or reset time")
 			}
 			// Round exact fractions only when writing HomePi's wire decimal.
@@ -109,7 +122,7 @@ func parseUsage(raw []byte, at time.Time) (observation, error) {
 			if err != nil {
 				return observation{}, connector.Errorf(protocol.ErrSchemaChanged, "invalid Antigravity quota percentage")
 			}
-			q := &quota{Percent: &value, Reset: reset.UTC(), Window: window}
+			q := &quota{Percent: &value, Reset: resetPtr, Window: window}
 			switch window {
 			case protocol.WindowRolling5h:
 				obs.FiveHour = q
@@ -137,8 +150,12 @@ func remainingFraction(raw json.RawMessage) (*big.Rat, bool) {
 		}
 	}
 	value, ok := new(big.Rat).SetString(n.String())
-	if !ok || value.Sign() < 0 || value.Cmp(big.NewRat(1, 1)) > 0 {
+	if !ok || value.Sign() < 0 || value.Cmp(maxRemainingFraction) > 0 {
 		return nil, false
+	}
+	one := big.NewRat(1, 1)
+	if value.Cmp(one) > 0 {
+		return one, true
 	}
 	return value, true
 }

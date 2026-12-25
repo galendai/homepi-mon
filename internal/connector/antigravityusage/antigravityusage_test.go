@@ -132,10 +132,12 @@ func TestUsageJSONRejectsInvalidEnvelopes(t *testing.T) {
 		{"missing fraction", bucketJSON(``, `"2026-01-01T01:00:00Z"`)},
 		{"string fraction", bucketJSON(`"private-marker"`, `"2026-01-01T01:00:00Z"`)},
 		{"negative fraction", bucketJSON(`-0.01`, `"2026-01-01T01:00:00Z"`)},
-		{"fraction above one", bucketJSON(`1.01`, `"2026-01-01T01:00:00Z"`)},
+		{"fraction above ceiling", bucketJSON(`2.01`, `"2026-01-01T01:00:00Z"`)},
+		{"percentage-scaled fraction", bucketJSON(`100`, `"2026-01-01T01:00:00Z"`)},
 		{"huge exponent", bucketJSON(`1e-999999999`, `"2026-01-01T01:00:00Z"`)},
-		{"missing reset", bucketJSON(`0.5`, ``)},
+		{"malformed reset", bucketJSON(`0.5`, ``)},
 		{"invalid reset", bucketJSON(`0.5`, `"bad"`)},
+		{"zero reset", bucketJSON(`0.5`, `"0001-01-01T00:00:00Z"`)},
 		{"numeric reset on subscription bucket", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
 			{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":123}]}]}}}`},
 		{"numeric disabled on subscription bucket", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
@@ -172,8 +174,41 @@ func TestUsageJSONKeepsExactFractionsAndNanosecondResets(t *testing.T) {
 	}
 	// RFC3339Nano is the CLI's documented reset format.
 	obs, err = parseUsage([]byte(bucketJSON(`0.5`, `"2026-01-01T01:00:00.123456789Z"`)), observed)
-	if err != nil || obs.FiveHour == nil || obs.FiveHour.Reset.Nanosecond() != 123456789 {
+	if err != nil || obs.FiveHour == nil || obs.FiveHour.Reset == nil || obs.FiveHour.Reset.Nanosecond() != 123456789 {
 		t.Fatalf("nanosecond reset = %+v, %v", obs, err)
+	}
+}
+
+func TestUsageJSONClampsOvershootAndAllowsOmittedResetTime(t *testing.T) {
+	// agy 1.6.4 can report remaining_fraction slightly above 1 (e.g. 1.00525)
+	// and omit reset_time on full idle buckets.
+	raw := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[
+		{"id":"gemini-weekly","window":"weekly","remaining_fraction":1.0052525997161865,"reset_time":"2026-01-05T08:50:00Z"},
+		{"id":"gemini-5h","window":"5h","remaining_fraction":1}]}]}}}`
+	c := usageConnector{spec: testSpec(), run: fixedRun(raw), now: func() time.Time { return observed }}
+	ms, err := c.Collect(context.Background())
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("collect = %+v, %v", ms, err)
+	}
+	for _, m := range ms {
+		if err := m.Validate(); err != nil {
+			t.Fatalf("validate %s: %v", m.ID, err)
+		}
+		if m.Value.String() != "100" {
+			t.Fatalf("%s value = %s, want 100", m.ID, m.Value)
+		}
+	}
+	if ms[0].ID != "agy-main.gemini.5h" || ms[0].ResetsAt != nil {
+		t.Fatalf("5h metric = %+v", ms[0])
+	}
+	if ms[1].ID != "agy-main.gemini.weekly" || ms[1].ResetsAt == nil || !ms[1].ResetsAt.Equal(time.Date(2026, 1, 5, 8, 50, 0, 0, time.UTC)) {
+		t.Fatalf("weekly metric = %+v", ms[1])
+	}
+
+	// Boundary values at the ceiling clamp cleanly; empty reset_time is treated as omitted.
+	obs, err := parseUsage([]byte(bucketJSON(`2`, `""`)), observed)
+	if err != nil || obs.FiveHour == nil || obs.FiveHour.Percent.String() != "100" || obs.FiveHour.Reset != nil {
+		t.Fatalf("ceiling fraction = %+v, %v", obs, err)
 	}
 }
 

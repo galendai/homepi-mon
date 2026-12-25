@@ -87,7 +87,7 @@ func (c *usageConnector) Collect(ctx context.Context) ([]protocol.ProviderMetric
 			ID: c.spec.ID + "." + item.suffix, Provider: c.Provider(), AccountLabel: c.spec.AccountLabel,
 			DisplayName: "AGY Gemini", Order: item.order, Group: "coding",
 			MetricKind: protocol.KindQuota, Value: q.Percent, Limit: &limit, Unit: "percent",
-			Window: q.Window, ResetsAt: &q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
+			Window: q.Window, ResetsAt: q.Reset, ObservedAt: obs.ObservedAt, StaleAfter: protocol.Duration(stale),
 			Precision: protocol.PrecisionVerified, SourceKind: protocol.SourceOfficialCLI,
 			Status: protocol.StatusOK, Derived: []string{"percent"},
 		})
